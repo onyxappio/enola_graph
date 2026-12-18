@@ -33,6 +33,7 @@ import (
 // test functions that assert the behavior that version introduced. v1 is the
 // implicit baseline (no changelog line), so coverage starts at v2.
 var versionCoverage = map[int][]string{
+	323: {"TestExtract_SameDirectoryImportsHaveDistinctDependencyFactIdentities", "TestExtract_ViteVersionedAndDuplicateSameFileImports", "TestExtract_FrameworkImportIdentityUnchanged", "TestSameDirectoryImportsEmitDistinctGraphStreamNodesAndResolvedEdges", "TestGolden"},
 	322: {"TestFSMInputHashesRetainModelDependenciesAfterRebind", "TestFSMCacheVersionInvalidatesV320AndV321Contributions", "TestFSMResolverUsesTypedEndpointsAndProvenFiles", "TestFSMExtractionCoverageUsesFileOwnership", "TestMergeFSMFactsKeepsTargetFileAndBindsTheExactDeclaration", "TestImportedClosedUnionProvesGroupedConverterSwitchAndUnknownExits"},
 	321: {"TestStage15ImportPrivateChangeSparesConsumers", "TestStage15PersistedRecordWithoutProofFallsBack", "TestStage15MergeSeparatesUnknownFromProvenEmpty", "TestStage15SFCProofRunsThroughTheRealParser", "TestResolutionReplayPrivateImportSparesImporters", "TestStage15RecordedImportedSurfaceFeedsAccuracyComparison", "TestStage15StableDeclarationForwardingKeepsDeclarationsAndLosesProof"},
 	320: {"TestExtractSession_DefaultSelectionSwapWithUnchangedExportSetEqualsCold"},

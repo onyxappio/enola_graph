@@ -46,10 +46,10 @@ func TestExtractorCache_RejectsAnotherBuildsEntries(t *testing.T) {
 }
 
 func TestFSMCacheVersionInvalidatesV320AndV321Contributions(t *testing.T) {
-	if cacheVersion != "v322" {
-		t.Fatalf("FSM extractor cache version = %q, want v322", cacheVersion)
+	if cacheVersion != "v323" {
+		t.Fatalf("extractor cache version = %q, want v323", cacheVersion)
 	}
-	for _, oldVersion := range []string{"v320", "v321"} {
+	for _, oldVersion := range []string{"v320", "v321", "v322"} {
 		t.Run(oldVersion, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "extractor_cache.json")
 			writeCacheFile(t, path, cacheFile{

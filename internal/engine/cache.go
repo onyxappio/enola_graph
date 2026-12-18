@@ -2621,7 +2621,11 @@ import (
 // v322: repository-configured TypeScript FSM machines, transitions, returned-value
 // and type dependencies, file-owned coverage, canonical source bindings and
 // relation-kind constrained endpoint provenance change cached facts.
-const cacheVersion = "v322"
+// v323: TypeScript internal dependency facts name the resolved target file (plus any
+// Vite ?v= instance query) instead of the owning module directory, giving distinct
+// FactIDs to multiple imports from one file into the same target directory while
+// keeping RelImports.Target on the owning KindModule directory.
+const cacheVersion = "v323"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //
