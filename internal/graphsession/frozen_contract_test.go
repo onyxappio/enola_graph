@@ -780,7 +780,8 @@ func TestFrozenNewImportNameDeltaStaysNarrow(t *testing.T) {
 	eng := testEngine(t, root)
 	state := t.TempDir()
 	opts := Options{StateDir: state, AuthoritativeFiles: true}
-	if _, err := Run(context.Background(), eng, root, &graphstream.MemorySink{}, opts); err != nil {
+	s1 := &graphstream.MemorySink{}
+	if _, err := Run(context.Background(), eng, root, s1, opts); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.ts"), []byte("import {c} from './c';\nexport const a = c;"), 0o644); err != nil {
@@ -798,12 +799,31 @@ func TestFrozenNewImportNameDeltaStaysNarrow(t *testing.T) {
 	for _, o := range bs[0].OwnerScope {
 		owners[o.ID] = true
 	}
-	if !owners["a.ts"] || !owners["b.ts"] {
-		t.Fatalf("importer/imported missing from scope %v", bs[0].OwnerScope)
+	// a.ts keeps its context-free local export `a` and its new `./c` dependency
+	// names `c.ts` rather than colliding with b.ts's `./a` dependency on `. -> .`,
+	// so only a.ts needs to be replaced.
+	if !owners["a.ts"] {
+		t.Fatalf("edited file missing from scope %v", bs[0].OwnerScope)
 	}
-	if owners["other.ts"] {
-		t.Fatalf("unrelated file in name-delta scope %v", bs[0].OwnerScope)
+	if owners["b.ts"] || owners["other.ts"] {
+		t.Fatalf("unaffected file leaked into name-delta scope %v", bs[0].OwnerScope)
 	}
+	cons := NewConsumer()
+	if err := cons.ApplyRecords(s1.CloneRecords()); err != nil {
+		t.Fatal(err)
+	}
+	if err := cons.ApplyRecords(sink.CloneRecords()); err != nil {
+		t.Fatal(err)
+	}
+	cold := &graphstream.MemorySink{}
+	if _, err := Run(context.Background(), eng, root, cold, Options{StateDir: t.TempDir(), AuthoritativeFiles: true}); err != nil {
+		t.Fatal(err)
+	}
+	oracle := NewConsumer()
+	if err := oracle.ApplyRecords(cold.CloneRecords()); err != nil {
+		t.Fatal(err)
+	}
+	assertAppliedEqualsCold(t, cons, oracle)
 }
 
 func TestFrozenScanHashVersionStampDoesNotAdvance(t *testing.T) {

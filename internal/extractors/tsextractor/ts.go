@@ -882,6 +882,13 @@ func (e *TSExtractor) extractFile(src []byte, relFile string, isNextJS, isVue, i
 func (e *TSExtractor) extractImports(kinds *tsutil.KindTable, root *sitter.Node, src []byte, relFile string, aliases map[string]tsAlias, knownFiles map[string]bool, isSvelteKit bool) []facts.Fact {
 	var result []facts.Fact
 	dir := factpath.Dir(relFile)
+	depNameTarget := func(file, replaySpec string) string {
+		nameTarget := file
+		if _, query, ok := splitViteVersionQuery(replaySpec); ok && !strings.HasSuffix(nameTarget, query) {
+			nameTarget += query
+		}
+		return nameTarget
+	}
 	emit := func(importPath string, line int, isReexport, dynamic bool) {
 		file, moduleDir, replaySpec, isExternal := bindImportTarget(importPath, dir, aliases, knownFiles)
 		importSource := "internal"
@@ -907,9 +914,15 @@ func (e *TSExtractor) extractImports(kinds *tsutil.KindTable, root *sitter.Node,
 			target = moduleDir
 			props[facts.PropTargetFile] = file
 		}
+		// Keep RelImports.Target on the owning module directory (so graphsession
+		// resolves the edge to KindModule), while naming the dependency fact
+		// after the resolved target file (plus any Vite ?v= instance query) so
+		// multiple imports from one file into the same directory get distinct
+		// FactIDs instead of colliding on dir -> moduleDir.
+		nameTarget := depNameTarget(file, replaySpec)
 		result = append(result, facts.Fact{
 			Kind:  facts.KindDependency,
-			Name:  dir + " -> " + target,
+			Name:  dir + " -> " + nameTarget,
 			File:  relFile,
 			Line:  line,
 			Props: props,
@@ -953,8 +966,8 @@ func (e *TSExtractor) extractImports(kinds *tsutil.KindTable, root *sitter.Node,
 			return
 		}
 		if importPath, ok := dynamicImportSpecifier(kinds, n, src); ok {
-			file, _, _, _ := bindImportTarget(importPath, dir, aliases, knownFiles)
-			name := dir + " -> " + file
+			file, _, replaySpec, _ := bindImportTarget(importPath, dir, aliases, knownFiles)
+			name := dir + " -> " + depNameTarget(file, replaySpec)
 			if !seenDep[name] {
 				seenDep[name] = true
 				emit(importPath, int(n.StartPosition().Row)+1, false, true)
