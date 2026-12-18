@@ -11,10 +11,10 @@ import (
 
 func TestExtract_SameDirectoryImportsHaveDistinctDependencyFactIdentities(t *testing.T) {
 	const (
-		surfaceFile  = "apps/mobile-v2/src/appSurfaces/firstSessionAppSurface.tsx"
-		surfaceDir   = "apps/mobile-v2/src/appSurfaces"
-		targetDir    = "apps/mobile-v2/src/screens/onboarding-first-session"
-		screenFile   = targetDir + "/OnboardingFirstSessionScreen.tsx"
+		surfaceFile = "apps/mobile-v2/src/appSurfaces/firstSessionAppSurface.tsx"
+		surfaceDir  = "apps/mobile-v2/src/appSurfaces"
+		targetDir   = "apps/mobile-v2/src/screens/onboarding-first-session"
+		screenFile  = targetDir + "/OnboardingFirstSessionScreen.tsx"
 	)
 	wantTargets := []string{
 		targetDir + "/DeepScan56Screen.tsx",
@@ -58,7 +58,7 @@ export function FirstSessionScreenComposer(props: OnboardingFirstSessionScreenPr
   ];
 }
 `,
-		targetDir + "/DeepScan56Screen.tsx":              `export function DeepScan56ScreenContent() { return null; }`,
+		targetDir + "/DeepScan56Screen.tsx": `export function DeepScan56ScreenContent() { return null; }`,
 		targetDir + "/OnboardingFirstSessionScreen.tsx": `
 import { NEUTRAL_POSTFLOW_RECAP_FIXTURE } from './onboardingLockedStateTruth';
 import { OnboardingScreenAppear } from './OnboardingScreenAppear';
@@ -69,13 +69,13 @@ export function OnboardingFirstSessionScreenContent(props: OnboardingFirstSessio
   return [NEUTRAL_POSTFLOW_RECAP_FIXTURE, OnboardingScreenAppear, onboardingScreenAppearKey, props];
 }
 `,
-		targetDir + "/onboardingLockedStateTruth.ts":     `export const NEUTRAL_POSTFLOW_RECAP_FIXTURE = 1;`,
-		targetDir + "/OnboardingScreenAppear.tsx":        `export function OnboardingScreenAppear() { return null; }`,
-		targetDir + "/onboardingScreenAppearKey.ts":      `export function onboardingScreenAppearKey() { return 'k'; }`,
-		targetDir + "/PreparingProfileScreen.tsx":        `export function PreparingProfileScreenContent() { return null; }`,
-		targetDir + "/RiskIntroScreen.tsx":               `export function RiskIntroScreenContent() { return null; }`,
-		targetDir + "/RiskUnknownNewMemberScreen.tsx":    `export function RiskUnknownNewMemberScreenContent() { return null; }`,
-		targetDir + "/types.ts":                          `export type OnboardingFirstSessionScreenProps = { stateId: string };`,
+		targetDir + "/onboardingLockedStateTruth.ts":  `export const NEUTRAL_POSTFLOW_RECAP_FIXTURE = 1;`,
+		targetDir + "/OnboardingScreenAppear.tsx":     `export function OnboardingScreenAppear() { return null; }`,
+		targetDir + "/onboardingScreenAppearKey.ts":   `export function onboardingScreenAppearKey() { return 'k'; }`,
+		targetDir + "/PreparingProfileScreen.tsx":     `export function PreparingProfileScreenContent() { return null; }`,
+		targetDir + "/RiskIntroScreen.tsx":            `export function RiskIntroScreenContent() { return null; }`,
+		targetDir + "/RiskUnknownNewMemberScreen.tsx": `export function RiskUnknownNewMemberScreenContent() { return null; }`,
+		targetDir + "/types.ts":                       `export type OnboardingFirstSessionScreenProps = { stateId: string };`,
 	}
 
 	ff := extractAll(t, files, false)
@@ -225,7 +225,7 @@ export function OnboardingFirstSessionScreenContent(props: OnboardingFirstSessio
 
 func TestExtract_ViteVersionedAndDuplicateSameFileImports(t *testing.T) {
 	ff := extractAll(t, map[string]string{
-		"src/a.ts": `export type A = { id: string }; export const b = 1;`,
+		"src/a.ts":   `export type A = { id: string }; export const b = 1;`,
 		"src/bus.ts": `export const bus = 1;`,
 		"src/dup.ts": `
 import type { A } from './a';
@@ -297,9 +297,9 @@ export async function loadDynamic() {
 
 func TestExtract_FrameworkImportIdentityUnchanged(t *testing.T) {
 	ff := extractAll(t, map[string]string{
-		"package.json":          `{"dependencies":{"@sveltejs/kit":"^2.0.0"}}`,
-		"svelte.config.js":      `export default {};`,
-		"src/routes/+page.ts":   `import { goto } from '$app/navigation'; export const go = goto;`,
+		"package.json":        `{"dependencies":{"@sveltejs/kit":"^2.0.0"}}`,
+		"svelte.config.js":    `export default {};`,
+		"src/routes/+page.ts": `import { goto } from '$app/navigation'; export const go = goto;`,
 	}, false)
 	for _, f := range ff {
 		if f.Kind == facts.KindDependency && f.File == "src/routes/+page.ts" {
