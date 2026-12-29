@@ -4351,9 +4351,17 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	// Pass 2: walk the whole tree collecting references — to the imported/required
 	// bindings above and, in call positions, to same-module declarations.
 	var uses []tsUse
+	javaScript := false
+	switch filepath.Ext(ctx.relFile) {
+	case ".js", ".jsx", ".mjs", ".cjs":
+		javaScript = true
+	}
 	add := func(n *sitter.Node, t, file string, k tsUseKind) {
 		if t == "" || n == nil {
 			return
+		}
+		if javaScript && k == tsUseType {
+			k = tsUseValue // no types to name; an error-recovered tree read it so
 		}
 		uses = append(uses, tsUse{pos: n.StartByte(), target: t, file: file, kind: k})
 	}

@@ -306,3 +306,34 @@ export function pick(list: any[]) { return list.some((LIMIT) => LIMIT.id) }
 	wantNoLink(t, ff, "app.pick", "lib.LIMIT")
 	wantNoLink(t, ff, "app/use.tsx", "lib.LIMIT")
 }
+
+// JavaScript has no types, however an error-recovered tree reads its JSX.
+func TestUsesLinks_JavaScriptNeverUsesType(t *testing.T) {
+	files := map[string]string{
+		"src/screens/home.js":    "export default function HomeScreen() { return null }\n",
+		"src/screens/profile.js": "export default function ProfileScreen() { return null }\n",
+		"app/screens.js": `import HomeScreen from '../src/screens/home';
+import ProfileScreen from '../src/screens/profile';
+
+const Stack = createNativeStackNavigator();
+
+export function Root() {
+  return (
+    <Stack.Navigator>
+      <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="Profile" component={ProfileScreen} />
+    </Stack.Navigator>
+  );
+}
+`,
+	}
+	ff := extractUses(t, files, "app/screens.js")
+	wantLinks(t, ff, "app.Root", "uses_value src/screens.HomeScreen")
+	for _, f := range ff {
+		for _, r := range f.Relations {
+			if r.Kind == facts.RelUsesType {
+				t.Errorf("%s -> %s is uses_type", f.Name, r.Target)
+			}
+		}
+	}
+}
