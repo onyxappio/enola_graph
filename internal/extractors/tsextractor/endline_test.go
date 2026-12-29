@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
 	"github.com/enola-labs/enola/internal/facts"
 )
 
@@ -183,6 +186,7 @@ func TestDeclarationEndLinesKeepOverlayBinding(t *testing.T) {
 // declaration with a syntax error, or one after it on its closing line, has none.
 func TestExtract_DeclarationEndLinesNoneOnSyntaxError(t *testing.T) {
 	cases := map[string]string{
+		"comment in tag type args":     "export function a() {\n  return sql<import('x').T /*\n, X[]>`sql`;\n}\n",
 		"generic tagged template":      "export function a() {\n  return sql<Row[]>`select 1`\n}\n",
 		"generic tag, arrow statement": "export const a = () => {\n  return sql<Row[]>`select 1`;\n}\n;\n",
 		"generic tag, zero":            "function a(){0<0[]>``}!\n0",
@@ -224,6 +228,28 @@ func TestExtract_DeclarationEndLinesNoneOnSyntaxError(t *testing.T) {
 			t.Logf("%s: no symbol for a", name)
 		}
 	}
+}
+
+// Valid TypeScript a review got line 1 for. The grammar's verdict decides: no end
+// if it reports an error, line 3 if it parses cleanly. Never line 1.
+func TestExtract_DeclarationEndLinesImportTypeAcrossLines(t *testing.T) {
+	src := "export type a = [import('x').A[]] | typeof import(\n 'x'\n)\n"
+	parser := sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(sitter.NewLanguage(typescript.LanguageTypescript())); err != nil {
+		t.Fatal(err)
+	}
+	tree := parseSourceForFile(parser, []byte(src), "a.ts")
+	defer tree.Close()
+	want := 3
+	if tree.RootNode().HasError() {
+		want = 0
+	}
+	f, ok := findFact(extractAll(t, map[string]string{"src/a.ts": src}, false), "src.a")
+	if !ok || f.EndLine != want {
+		t.Fatalf("found=%v end_line = %d, want %d (parse error: %v)", ok, f.EndLine, want, want == 0)
+	}
+	t.Logf("end_line = %d, parse error: %v", f.EndLine, want == 0)
 }
 
 // One statement with many declarators must not rescan itself per name.
