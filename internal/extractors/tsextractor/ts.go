@@ -1229,7 +1229,19 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 		if isDefault {
 			for _, k := range []string{"as_expression", "satisfies_expression", "non_null_expression", "parenthesized_expression", "function_expression", "generator_function", "class", "arrow_function", "call_expression", "object", "array"} {
 				if c := findChildByKind(kinds, node, k); c != nil {
-					return e.extractNode(kinds, c, ctx, true, fb)
+					result = e.extractNode(kinds, c, ctx, true, fb)
+					// Unparenthesized functions and classes are declarations to
+					// TypeScript; anything else is an export assignment, which
+					// ends after any wrapper and semicolon.
+					if k != "function_expression" && k != "generator_function" && k != "class" {
+						end := endThroughSemicolon(c, declEndLine(c))
+						for i := range result {
+							if result[i].Kind == facts.KindSymbol {
+								result[i].EndLine = end
+							}
+						}
+					}
+					return result
 				}
 			}
 		}
@@ -1462,12 +1474,17 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					applyTSMetrics(mProps, m)
 				}
 				seenMembers[mName] = true
+				endLine := declEndLine(member)
+				// A method's following semicolon is a class element of its own.
+				if kindOf(kinds, member) == "public_field_definition" {
+					endLine = endThroughSemicolon(member, endLine)
+				}
 				result = append(result, facts.Fact{
 					Kind:      facts.KindSymbol,
 					Name:      classIdentity + "." + mName,
 					File:      relFile,
 					Line:      int(member.StartPosition().Row) + 1,
-					EndLine:   declEndLine(member),
+					EndLine:   endLine,
 					Props:     mProps,
 					Relations: mRels,
 				})

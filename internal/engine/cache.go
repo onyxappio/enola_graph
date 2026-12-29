@@ -2639,7 +2639,9 @@ import (
 // templates, "< unique."), so v326 records must not be reused.
 // v328: recovery of TypeScript/JavaScript end_line is removed: a declaration with
 // a syntax error, or one after it on its closing line, has none.
-const cacheVersion = "v328"
+// v329: the end_line of a TypeScript/JavaScript class field or `export default`
+// value is its statement's: through any wrapper and a semicolon on a later line.
+const cacheVersion = "v329"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

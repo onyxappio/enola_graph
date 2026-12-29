@@ -278,3 +278,35 @@ func TestExtract_ManyDeclaratorsBounded(t *testing.T) {
 		t.Fatalf("extraction took %v", d)
 	}
 }
+
+// TypeScript counts a later semicolon as part of a class field and of an export
+// assignment, but not of a method or a function or class declaration.
+func TestExtract_DeclarationEndLinesDetachedSemicolon(t *testing.T) {
+	for _, sep := range []struct {
+		text  string
+		lines int // lines from the declaration's last token to the semicolon
+	}{{"\n;", 1}, {"\n\n  ;", 2}, {"\n// c\n;", 2}, {"\n/* c\n */\n;", 3}, {" // c\n;", 1}, {" /* c */\n;", 1}} {
+		for _, file := range []string{"src/a.ts", "src/a.tsx"} {
+			class := "export class K {\n  f = () => {\n    return 1;\n  }" + sep.text + "\n  d = 1" + sep.text +
+				"\n  m() {\n  }" + sep.text + "\n}\n"
+			f := 4 + sep.lines     // f ends
+			d := f + 1 + sep.lines // d ends
+			m := d + 2             // m ends, its semicolon not counted
+			got := spans(extractAll(t, map[string]string{file: class}, false), file)
+			checkSpans(t, got, map[string][2]int{
+				"src.K.f": {2, f},
+				"src.K.d": {f + 1, d},
+				"src.K.m": {d + 1, m},
+			})
+			value := "export default {\n  a: 1,\n}" + sep.text + "\n"
+			checkSpans(t, spans(extractAll(t, map[string]string{file: value}, false), file),
+				map[string][2]int{"src.A": {1, 3 + sep.lines}})
+			wrapped := "export default ({\n  a: 1,\n}\n) as\nany" + sep.text + "\n"
+			checkSpans(t, spans(extractAll(t, map[string]string{file: wrapped}, false), file),
+				map[string][2]int{"src.A": {1, 5 + sep.lines}})
+			fn := "export default function () {\n}" + sep.text + "\n"
+			checkSpans(t, spans(extractAll(t, map[string]string{file: fn}, false), file),
+				map[string][2]int{"src.A": {1, 2}})
+		}
+	}
+}

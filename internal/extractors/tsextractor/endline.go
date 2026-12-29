@@ -45,6 +45,33 @@ func declEndLine(node *sitter.Node) int {
 	return line
 }
 
+// endThroughSemicolon extends end, the end of node, to a semicolon that
+// TypeScript counts as part of the same declaration but the grammar leaves
+// outside node: a class field's, or an `export default` value's statement. Comments and
+// blank lines may separate them. It returns 0 when that is not certain.
+func endThroughSemicolon(node *sitter.Node, end int) int {
+	if end == 0 {
+		return 0
+	}
+	next := node.NextSibling()
+	for next != nil && !next.IsError() && next.IsExtra() {
+		next = next.NextSibling()
+	}
+	switch {
+	case next == nil:
+		return end
+	case next.IsError() || next.IsMissing():
+		return 0
+	case next.Kind() != ";":
+		return end
+	}
+	row := next.StartPosition().Row
+	if errorFollows(next, row) {
+		return 0
+	}
+	return int(row) + 1
+}
+
 // errorFollows reports a syntax error in anything after node that starts on the
 // given row. It may hang off an ancestor: `export function f() {} }` puts it
 // beside the export statement, not beside the function.

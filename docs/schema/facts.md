@@ -24,10 +24,12 @@ serialization.
 `end_line` is the last line of the declaration itself. **A declaration that
 contains a syntax error, or has one after it on its closing line, has no
 `end_line`.** The grammar reports errors on some valid TypeScript too, and no
-boundary is guessed from error recovery. Vue and Svelte file-level component
+boundary is guessed from error recovery. A class field, and an `export default`
+value, include their statement's semicolon even on a later line, and the value
+also includes wrapping parentheses or `as`, as TypeScript counts them. Vue and Svelte file-level component
 symbols have none either.
 
-Measured on one large TypeScript product (144,727 TS/JS symbols, extractor v328):
+Measured on one large TypeScript product (144,727 TS/JS symbols, extractor v329):
 69 have no `end_line` (0.05%):
 
 | Form | Symbols |
