@@ -1536,14 +1536,15 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 	case "lexical_declaration", "variable_declaration":
 		// A statement declaring one name closes its symbol; otherwise each
 		// declarator closes its own.
+		children := allChildren(node)
 		declarators := 0
-		for j := range node.ChildCount() {
-			if kindOf(kinds, node.Child(j)) == "variable_declarator" {
+		for _, child := range children {
+			if kindOf(kinds, &child) == "variable_declarator" {
 				declarators++
 			}
 		}
-		for j := range node.ChildCount() {
-			decl := node.Child(j)
+		for _, child := range children {
+			decl := &child
 			if kindOf(kinds, decl) != "variable_declarator" {
 				continue
 			}

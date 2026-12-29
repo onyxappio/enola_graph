@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
 	"github.com/enola-labs/enola/internal/facts"
 )
 
@@ -230,6 +233,9 @@ func TestExtract_DeclarationEndLinesAmbiguous(t *testing.T) {
 		"stray brace after":         "export function a() {\n  return sql<Row[]>`select 1`\n} }\n",
 		"one line":                  "export function a() { return sql<Row[]>`select 1` }\n",
 	}
+	for name, src := range unterminatedBodies {
+		cases[name] = src
+	}
 	for name, src := range cases {
 		for _, f := range extractAll(t, map[string]string{"src/a.ts": src}, false) {
 			if f.Kind == facts.KindSymbol && (f.Name == "src.a" || f.Name == "src.K.a") && f.EndLine != 0 {
@@ -280,4 +286,48 @@ func TestExtract_ManyRecoveredDeclarationsBounded(t *testing.T) {
 	if d := time.Since(start); d > time.Minute {
 		t.Fatalf("extraction took %v", d)
 	}
+}
+
+// Bodies whose closing brace sits behind an unterminated token, or next to one
+// the JSX blanking would disturb. None may get an end.
+var unterminatedBodies = map[string]string{
+	"block comment after <": "export function a() {\n  return x</* unfinished\n}\n",
+	"line comment after <":  "export function a() {\n  return x<// unfinished\n}\n",
+	"comment before >":      "export function a() {\n  return sql<R[]>`x` /* c */>\n}\n",
+	"line comment before >": "export function a() {\n  x = = //> {\n}\n",
+	"unterminated comment":  "export function a() {\n  return x /* unfinished\n}\n",
+	"unterminated string":   "export function a() {\n  return x + 'unfinished\n}\n",
+	"string after <":        "export function a() {\n  return x<'unfinished\n}\n",
+	"unterminated template": "export function a() {\n  return x + `unfinished\n}\n",
+	"template after <":      "export function a() {\n  return x</`unfinished\n}\n",
+	"unterminated regexp":   "export function a() {\n  return x = /unfinished\n}\n",
+}
+
+// A recovered end is always a line of the source that starts with the closing brace.
+func FuzzRecoveredEndLine(f *testing.F) {
+	for _, src := range unterminatedBodies {
+		f.Add(src)
+	}
+	f.Add("export function a() {\n  return sql<Row[]>`select 1`\n}\n")
+	f.Fuzz(func(t *testing.T, src string) {
+		parser := sitter.NewParser()
+		defer parser.Close()
+		if err := parser.SetLanguage(sitter.NewLanguage(typescript.LanguageTypescript())); err != nil {
+			t.Fatal(err)
+		}
+		tree := parseSourceForFile(parser, []byte(src), "a.ts")
+		defer tree.Close()
+		lines := strings.Split(src, "\n")
+		root := tree.RootNode()
+		for i := range root.NamedChildCount() {
+			node := root.NamedChild(i)
+			end := declEndLine(node, []byte(src))
+			if end == 0 || !node.HasError() {
+				continue
+			}
+			if end > len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[end-1]), "}") {
+				t.Fatalf("end_line %d of %q does not start with a closing brace", end, src)
+			}
+		}
+	})
 }

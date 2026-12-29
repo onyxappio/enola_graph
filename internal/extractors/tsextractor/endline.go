@@ -222,14 +222,24 @@ func signatureContinues(text []byte) bool {
 
 // bracketsMatch reports whether block, from `{` to `}`, is bracket-balanced with
 // its first and last tokens closing each other. An unterminated template or
-// comment swallows the final brace and fails. JSX closers are blanked first so
-// the lexer does not read them as regular expressions.
+// comment swallows the final brace and fails, and so does a string or regex cut
+// off at its line end. JSX closers are blanked first so the lexer does not read
+// them as regular expressions; a block where that blanking would touch a comment
+// delimiter is declined.
 func bracketsMatch(block []byte) bool {
+	for _, delimiter := range []string{"</*", "<//", "*/>", "//>"} {
+		if bytes.Contains(block, []byte(delimiter)) {
+			return false
+		}
+	}
 	code := bytes.ReplaceAll(block, []byte("</"), []byte("< "))
 	code = bytes.ReplaceAll(code, []byte("/>"), []byte(" >"))
 	tokens := lexTypeScriptForParser(code)
 	var open []byte
 	for i, token := range tokens {
+		if token.kind == 'u' {
+			return false
+		}
 		if token.kind != 'p' {
 			continue
 		}
