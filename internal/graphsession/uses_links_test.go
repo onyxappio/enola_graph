@@ -77,3 +77,47 @@ register(LIMIT);
 	resolved(back, graphstream.ResResolved)
 	assertAppliedEqualsCold(t, back, coldConsumer(t, eng, dir))
 }
+
+// A barrel that starts exporting a name itself takes its consumers away from
+// the star that supplied it, in a delta as in a fresh analysis.
+func TestUsesLinksExplicitExportDeltaEqualsCold(t *testing.T) {
+	const star = "export * from './a';\n"
+	dir := setupTSRepo(t, map[string]string{
+		"src/lib.ts":  "export function fn() { return 1 }\n",
+		"src/a.ts":    "export * as api from './lib';\n",
+		"src/b.ts":    "export const api = { fn: () => 42 };\n",
+		"src/both.ts": star,
+		"src/use.ts":  "import { api } from './both';\nexport const useIt = api.fn();\n",
+	})
+	eng := testEngine(t, dir)
+	sink := &graphstream.MemorySink{}
+	opts := Options{StateDir: filepath.Join(dir, ".enola", "state"), AuthoritativeFiles: true}
+	targets := func() map[string]bool {
+		t.Helper()
+		if _, err := Run(context.Background(), eng, dir, sink, opts); err != nil {
+			t.Fatal(err)
+		}
+		c := applyGraph(t, sink)
+		assertAppliedEqualsCold(t, c, coldConsumer(t, eng, dir))
+		out := map[string]bool{}
+		for _, e := range c.Edges[ownerKey("src/use.ts")] {
+			if e.Resolution == graphstream.ResResolved {
+				out[e.TargetName] = true
+			}
+		}
+		return out
+	}
+	check := func(step string, fn, api bool) {
+		t.Helper()
+		if got := targets(); got["src.fn"] != fn || got["src.api"] != api {
+			t.Fatalf("%s: want fn=%v api=%v, got %v", step, fn, api, got)
+		}
+	}
+	check("star", true, false)
+	writeFile(t, dir, "src/both.ts", star+"export { api } from './b';\n")
+	check("explicit", false, true)
+	writeFile(t, dir, "src/both.ts", star+"export { api } from 'some-package';\n")
+	check("external", false, false)
+	writeFile(t, dir, "src/both.ts", star)
+	check("star again", true, false)
+}
