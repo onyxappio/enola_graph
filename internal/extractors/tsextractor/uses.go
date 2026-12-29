@@ -381,9 +381,10 @@ func tsModuleNames(kinds *tsutil.KindTable, root *sitter.Node, src []byte) (valu
 
 // tsAddOverloadSpans gives each overload signature to the implementation that
 // directly follows it, when that implementation is the only one of its name in
-// the same body. Anything else keeps its uses on the file.
-func tsAddOverloadSpans(kinds *tsutil.KindTable, root *sitter.Node, src []byte, spans *tsDeclSpans) {
-	if spans == nil {
+// the same body. Anything else keeps its uses on the file. bodies are the ones
+// the reference walk saw a signature in.
+func tsAddOverloadSpans(kinds *tsutil.KindTable, bodies []*sitter.Node, src []byte, spans *tsDeclSpans) {
+	if spans == nil || len(bodies) == 0 {
 		return
 	}
 	byStart := map[uint][]tsDeclSpan{}
@@ -417,49 +418,46 @@ func tsAddOverloadSpans(kinds *tsutil.KindTable, root *sitter.Node, src []byte, 
 		}
 		return n, key, signature
 	}
-	var walk func(n *sitter.Node)
-	walk = func(n *sitter.Node) {
-		switch kindOf(kinds, n) {
-		case "program", "statement_block", "class_body":
-			implementations := map[string]int{}
-			for i := range n.NamedChildCount() {
-				if d, key, signature := declaration(n.NamedChild(i)); d != nil && !signature {
-					implementations[key]++
-				}
+	seen := map[uint]bool{}
+	for _, n := range bodies {
+		if seen[n.StartByte()] {
+			continue
+		}
+		seen[n.StartByte()] = true
+		implementations := map[string]int{}
+		for i := range n.NamedChildCount() {
+			if d, key, signature := declaration(n.NamedChild(i)); d != nil && !signature {
+				implementations[key]++
 			}
-			var pending []*sitter.Node
-			pendingKey := ""
-			for i := range n.NamedChildCount() {
-				child := n.NamedChild(i)
-				if kindOf(kinds, child) == "comment" {
-					continue
-				}
-				d, key, signature := declaration(child)
-				if key != pendingKey {
-					pending, pendingKey = nil, key
-				}
-				if d == nil {
-					continue
-				}
-				if signature {
-					pending = append(pending, d)
-					continue
-				}
-				if implementations[key] == 1 {
-					for _, s := range byStart[d.StartByte()] {
-						for _, p := range pending {
-							spans.all = append(spans.all, tsDeclSpan{start: p.StartByte(), end: p.EndByte(), name: s.name, line: s.line})
-						}
+		}
+		var pending []*sitter.Node
+		pendingKey := ""
+		for i := range n.NamedChildCount() {
+			child := n.NamedChild(i)
+			if kindOf(kinds, child) == "comment" {
+				continue
+			}
+			d, key, signature := declaration(child)
+			if key != pendingKey {
+				pending, pendingKey = nil, key
+			}
+			if d == nil {
+				continue
+			}
+			if signature {
+				pending = append(pending, d)
+				continue
+			}
+			if implementations[key] == 1 {
+				for _, s := range byStart[d.StartByte()] {
+					for _, p := range pending {
+						spans.all = append(spans.all, tsDeclSpan{start: p.StartByte(), end: p.EndByte(), name: s.name, line: s.line})
 					}
 				}
-				pending = nil
 			}
-		}
-		for i := range n.NamedChildCount() {
-			walk(n.NamedChild(i))
+			pending = nil
 		}
 	}
-	walk(root)
 }
 
 // tsExportIsTypeOnly reports `export type {…}` or `export {type X}` for spec.

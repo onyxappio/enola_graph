@@ -4640,6 +4640,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		}
 	}
 	hasVar := bytes.Contains(src, []byte("var "))
+	var signatureBodies []*sitter.Node // bodies holding overload signatures
 	var walk func(n *sitter.Node)
 	var path []*sitter.Node // the node being visited and its ancestors
 	visit := func(n *sitter.Node) {
@@ -4698,6 +4699,16 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				frPush(nodeText(own, src))
 				frTypeShadows[len(frTypeShadows)-1][nodeText(own, src)] = true
 				defer frPop()
+			}
+		}
+		if (kind == "function_signature" || kind == "method_signature") && len(up) > 0 {
+			body := up[len(up)-1]
+			if len(up) > 1 && kindOf(kinds, body) == "export_statement" {
+				body = up[len(up)-2]
+			}
+			switch kindOf(kinds, body) {
+			case "program", "statement_block", "class_body":
+				signatureBodies = append(signatureBodies, body)
 			}
 		}
 		if kind == "function_signature" {
@@ -4992,7 +5003,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		path = path[:len(path)-1]
 	}
 	walk(root)
-	tsAddOverloadSpans(kinds, root, src, ctx.spans)
+	tsAddOverloadSpans(kinds, signatureBodies, src, ctx.spans)
 
 	var module tsUseSet
 	var inElements map[tsUseKey]bool
