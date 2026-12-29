@@ -73,7 +73,11 @@ func TestEndStatisticsSampleBeforeSinkDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer j.Close()
+	defer func() {
+		if err := j.Close(); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
 	var got graphstream.EndReplace
 	var deliveryEntered int64
 	sink := &notifySink{on: func(r graphstream.Recorded) {

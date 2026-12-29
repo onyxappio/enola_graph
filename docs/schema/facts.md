@@ -11,13 +11,34 @@ serialization.
 | `name` | string | always | Canonical name. For path-shaped kinds (`module`, `test_ref`, `file_ref`), this is a repo-relative path |
 | `file` | string | when set | Source file, relative to the repo root; prefixed `<repo>/` in multi-repo mode |
 | `line` | int | when measured | 1-based start line |
-| `end_line` | int | when measured | 1-based end line of the span |
+| `end_line` | int | when measured | 1-based, inclusive end line of the span; see [TypeScript and JavaScript end lines](#typescript-and-javascript-end-lines) |
 | `column` | int | when measured | 1-based start column |
 | `end_column` | int | when measured | 1-based column one past the span's end |
 | `repo` | string | always | Repository label: the repository's own name taken from its git remote, or its directory name when there is no usable remote. A single-repo snapshot carries it too, with the same value on every fact — a snapshot is multi-repo when more than one distinct value appears, not when the field is present |
 | `props` | object | when set | Kind-specific properties — per-kind sections below |
 | `relations` | array of Relation | when set | Directed edges to other facts |
 | `id` | string, 32 lowercase hex chars | current writers: always; historical version-1 writers: when supported | Fact identity — [Identity and IDs](#identity-and-ids) |
+
+## TypeScript and JavaScript end lines
+
+`end_line` is the last line of the declaration itself. **A declaration that
+contains a syntax error, or has one after it on its closing line, has no
+`end_line`.** The grammar reports errors on some valid TypeScript too, and no
+boundary is guessed from error recovery. A class field, and an `export default`
+value, include their statement's semicolon even on a later line, and the value
+also includes wrapping parentheses or `as`, as TypeScript counts them. Vue and Svelte file-level component
+symbols have none either.
+
+Measured on one large TypeScript product (144,727 TS/JS symbols, extractor v330):
+69 have no `end_line` (0.05%):
+
+| Form | Symbols |
+|---|---|
+| generic tagged template, ``sql<T[]>`...` `` | 36 |
+| Vue component symbol | 17 |
+| `import('x').T` type | 10 |
+| `for` condition `i < unique.length` | 4 |
+| JSX text the grammar rejects | 2 |
 
 ## Relation object
 

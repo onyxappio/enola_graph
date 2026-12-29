@@ -2625,7 +2625,24 @@ import (
 // Vite ?v= instance query) instead of the owning module directory, giving distinct
 // FactIDs to multiple imports from one file into the same target directory while
 // keeping RelImports.Target on the owning KindModule directory.
-const cacheVersion = "v323"
+// v324: TypeScript/JavaScript declaration symbols carry end_line, the last line
+// of the declaration itself (1-based, inclusive); absent when the extent is not
+// certain. Fact identity is unchanged.
+// v325: a TypeScript/JavaScript declaration with a syntax error inside its body
+// now has end_line when the closing boundary is proven, so v324 records with an
+// empty end must not be reused.
+// v326: a recovered TypeScript/JavaScript end_line is declined when the body has
+// a string or regex cut off at its line end, or a comment delimiter next to a
+// JSX closer, so v325 records must not be reused.
+// v327: a TypeScript/JavaScript declaration with a syntax error has end_line only
+// when every error in it is a listed grammar gap (import types, generic tagged
+// templates, "< unique."), so v326 records must not be reused.
+// v328: recovery of TypeScript/JavaScript end_line is removed: a declaration with
+// a syntax error, or one after it on its closing line, has none.
+// v329: the end_line of a TypeScript/JavaScript class field or `export default`
+// value is its statement's: through any wrapper and a semicolon on a later line.
+// v330: members of a wrapped `export default` class keep their own end_line.
+const cacheVersion = "v330"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

@@ -36,7 +36,7 @@ its full test and lint jobs failed. This is not green CI or delivery evidence.
 
 ## Local checks
 
-Use `GOTOOLCHAIN=go1.26.8`, matching `go.mod` and GitHub CI. Local Go 1.27.1
+Use `GOTOOLCHAIN=go1.26.12`, matching `go.mod` and GitHub CI. Local Go 1.27.1
 cannot be used to evaluate the pinned golangci-lint binary's type checking.
 
 Focused grammar, plugin runtime, callback race and graph API migration checks

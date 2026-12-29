@@ -1769,7 +1769,7 @@ func pluginAnchorOwner(base []facts.Fact, overlay facts.Fact, sourceIdentity str
 		} else if candidate.Name != overlay.Name && candidate.Name != canonical {
 			continue
 		}
-		if overlay.Line > 0 && candidate.Line > 0 && candidate.EndLine > 0 && (overlay.Line < candidate.Line || overlay.Line > candidate.EndLine) {
+		if candidate.SpanExcludes(overlay.Line) {
 			continue
 		}
 		candidates = append(candidates, i)

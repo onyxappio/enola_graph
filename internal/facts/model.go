@@ -386,6 +386,20 @@ func (f Fact) EvidenceHere(detail string) Evidence {
 	}
 }
 
+// SpanExcludes reports whether line is outside the symbol's span, for binding an
+// overlay (FSM or plugin anchor) to a same-named declaration. Only spans recorded
+// by the overlay sources themselves narrow the choice: a TypeScript extractor
+// declaration's EndLine is position data and must not change which relations bind.
+func (f Fact) SpanExcludes(line int) bool {
+	if line <= 0 || f.Line <= 0 || f.EndLine <= 0 {
+		return false
+	}
+	if f.Props["language"] == "typescript" && f.Props["fsm_source_binding"] == nil && f.Props["plugin"] == nil {
+		return false
+	}
+	return line < f.Line || line > f.EndLine
+}
+
 // Artifact represents a generated output file.
 type Artifact struct {
 	Name    string `json:"name"` // e.g. "llm_context.md"
