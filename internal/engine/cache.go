@@ -2625,7 +2625,10 @@ import (
 // Vite ?v= instance query) instead of the owning module directory, giving distinct
 // FactIDs to multiple imports from one file into the same target directory while
 // keeping RelImports.Target on the owning KindModule directory.
-const cacheVersion = "v323"
+// v324: TypeScript/JavaScript declaration symbols carry end_line, the last line
+// of the declaration itself (1-based, inclusive); absent when the extent is not
+// certain. Fact identity is unchanged.
+const cacheVersion = "v324"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

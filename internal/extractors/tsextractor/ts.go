@@ -1288,10 +1288,11 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 			break
 		}
 		f := facts.Fact{
-			Kind: facts.KindSymbol,
-			Name: tsSymbolIdentity(ctx, symbolName),
-			File: relFile,
-			Line: int(node.StartPosition().Row) + 1,
+			Kind:    facts.KindSymbol,
+			Name:    tsSymbolIdentity(ctx, symbolName),
+			File:    relFile,
+			Line:    int(node.StartPosition().Row) + 1,
+			EndLine: declEndLine(node),
 			Props: map[string]any{
 				"symbol_kind": facts.SymbolClass,
 				"exported":    isExported,
@@ -1466,6 +1467,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					Name:      classIdentity + "." + mName,
 					File:      relFile,
 					Line:      int(member.StartPosition().Row) + 1,
+					EndLine:   declEndLine(member),
 					Props:     mProps,
 					Relations: mRels,
 				})
@@ -1550,10 +1552,11 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 						continue
 					}
 					result = append(result, facts.Fact{
-						Kind: facts.KindSymbol,
-						Name: tsSymbolIdentity(ctx, symbolName),
-						File: relFile,
-						Line: int(node.StartPosition().Row) + 1,
+						Kind:    facts.KindSymbol,
+						Name:    tsSymbolIdentity(ctx, symbolName),
+						File:    relFile,
+						Line:    int(node.StartPosition().Row) + 1,
+						EndLine: declEndLine(variableExtent(kinds, node, decl)),
 						Props: map[string]any{
 							"symbol_kind": facts.SymbolVariable,
 							"exported":    isExported,
@@ -1588,10 +1591,11 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 				vMetrics = m
 			}
 			f := facts.Fact{
-				Kind: facts.KindSymbol,
-				Name: tsSymbolIdentity(ctx, symbolName),
-				File: relFile,
-				Line: int(node.StartPosition().Row) + 1,
+				Kind:    facts.KindSymbol,
+				Name:    tsSymbolIdentity(ctx, symbolName),
+				File:    relFile,
+				Line:    int(node.StartPosition().Row) + 1,
+				EndLine: declEndLine(variableExtent(kinds, node, decl)),
 				Props: map[string]any{
 					"symbol_kind": symbolKind,
 					"exported":    isExported,
@@ -1622,6 +1626,21 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 	}
 
 	return result
+}
+
+// variableExtent is the node whose end closes one declarator's symbol: the whole
+// statement when it declares a single name, the declarator itself otherwise.
+func variableExtent(kinds *tsutil.KindTable, statement, declarator *sitter.Node) *sitter.Node {
+	declarators := 0
+	for i := range statement.ChildCount() {
+		if kindOf(kinds, statement.Child(i)) == "variable_declarator" {
+			declarators++
+		}
+	}
+	if declarators == 1 && !statement.HasError() {
+		return statement
+	}
+	return declarator
 }
 
 // qualifyImplements rewrites implements targets through import bindings, and
@@ -1698,10 +1717,11 @@ func (e *TSExtractor) valueSymbol(kinds *tsutil.KindTable, declNode, body *sitte
 	callRels, _ := collectCallsWithMetrics(kinds, body, ctx.src, ctx.dir, "", ctx, tsSymbolIdentity(ctx, name), name)
 	rels = append(rels, callRels...)
 	f := facts.Fact{
-		Kind: facts.KindSymbol,
-		Name: tsSymbolIdentity(ctx, name),
-		File: ctx.relFile,
-		Line: int(declNode.StartPosition().Row) + 1,
+		Kind:    facts.KindSymbol,
+		Name:    tsSymbolIdentity(ctx, name),
+		File:    ctx.relFile,
+		Line:    int(declNode.StartPosition().Row) + 1,
+		EndLine: declEndLine(declNode),
 		Props: map[string]any{
 			"symbol_kind": facts.SymbolVariable,
 			"exported":    exported,
@@ -1978,10 +1998,11 @@ func (e *TSExtractor) funcSymbol(kinds *tsutil.KindTable, declNode, body *sitter
 	callRels, m := collectCallsWithMetrics(kinds, body, ctx.src, ctx.dir, "", ctx, tsSymbolIdentity(ctx, name), name)
 	rels = append(rels, callRels...)
 	f := facts.Fact{
-		Kind: facts.KindSymbol,
-		Name: tsSymbolIdentity(ctx, name),
-		File: ctx.relFile,
-		Line: int(declNode.StartPosition().Row) + 1,
+		Kind:    facts.KindSymbol,
+		Name:    tsSymbolIdentity(ctx, name),
+		File:    ctx.relFile,
+		Line:    int(declNode.StartPosition().Row) + 1,
+		EndLine: declEndLine(declNode),
 		Props: map[string]any{
 			"symbol_kind": facts.SymbolFunc,
 			"exported":    exported,
@@ -2040,10 +2061,11 @@ func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitte
 				kind = facts.SymbolConstant
 			}
 			out = append(out, facts.Fact{
-				Kind: facts.KindSymbol,
-				Name: classIdentity + "." + name,
-				File: relFile,
-				Line: int(p.StartPosition().Row) + 1,
+				Kind:    facts.KindSymbol,
+				Name:    classIdentity + "." + name,
+				File:    relFile,
+				Line:    int(p.StartPosition().Row) + 1,
+				EndLine: declEndLine(p),
 				Props: map[string]any{
 					"symbol_kind": kind,
 					"exported":    classExported && !isPrivate,
@@ -2110,10 +2132,11 @@ func classFieldIsFunctionValued(kinds *tsutil.KindTable, member *sitter.Node) bo
 // simpleSymbol builds a declaration-only symbol fact (interface, type, enum, namespace).
 func (e *TSExtractor) simpleSymbol(node *sitter.Node, ctx *extractCtx, name, kind string, exported bool) facts.Fact {
 	f := facts.Fact{
-		Kind: facts.KindSymbol,
-		Name: tsSymbolIdentity(ctx, name),
-		File: ctx.relFile,
-		Line: int(node.StartPosition().Row) + 1,
+		Kind:    facts.KindSymbol,
+		Name:    tsSymbolIdentity(ctx, name),
+		File:    ctx.relFile,
+		Line:    int(node.StartPosition().Row) + 1,
+		EndLine: declEndLine(node),
 		Props: map[string]any{
 			"symbol_kind": kind,
 			"exported":    exported,

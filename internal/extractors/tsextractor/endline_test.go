@@ -1,0 +1,178 @@
+package tsextractor
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/enola-labs/enola/internal/facts"
+)
+
+// spans lists every symbol of file as name -> {line, end_line}.
+func spans(ff []facts.Fact, file string) map[string][2]int {
+	out := map[string][2]int{}
+	for _, f := range ff {
+		if f.Kind == facts.KindSymbol && f.File == file {
+			out[f.Name] = [2]int{f.Line, f.EndLine}
+		}
+	}
+	return out
+}
+
+func checkSpans(t *testing.T, got, want map[string][2]int) {
+	t.Helper()
+	for name, w := range want {
+		if g, ok := got[name]; !ok {
+			t.Errorf("%s: missing; have %v", name, got)
+		} else if g != w {
+			t.Errorf("%s: line..end = %v, want %v", name, g, w)
+		}
+	}
+}
+
+func TestExtract_DeclarationEndLines(t *testing.T) {
+	src := strings.Join([]string{
+		"export function outer(a: number) {",      // 1
+		"  function inner() {",                    // 2
+		"    return a",                            // 3
+		"  }",                                     // 4
+		"  return inner()",                        // 5
+		"} // trailing",                           // 6
+		"// after the closing brace",              // 7
+		"export const one = (x: number) => x + 1", // 8
+		"// no semicolon above",                   // 9
+		"export const tmpl = () => `",             // 10
+		"}",                                       // 11
+		"${one(1)} {",                             // 12
+		"`;",                                      // 13
+		"export function over(a: string): void",   // 14
+		"export function over(a: number): void",   // 15
+		"export function over(a: unknown) {",      // 16
+		"}",                                       // 17
+		"@Injectable()",                           // 18
+		"export class Svc {",                      // 19
+		"  @Log({",                                // 20
+		"    level: 1,",                           // 21
+		"  })",                                    // 22
+		"  run(): void {",                         // 23
+		"  }",                                     // 24
+		"  get size() {",                          // 25
+		"    return 1",                            // 26
+		"  }",                                     // 27
+		"  set size(v: number) {}",                // 28
+		"  handler = () => {",                     // 29
+		"  };",                                    // 30
+		"  constructor(",                          // 31
+		"    private readonly max: number,",       // 32
+		"  ) {}",                                  // 33
+		"}",                                       // 34
+		"export interface Shape {",                // 35
+		"  a: string",                             // 36
+		"}",                                       // 37
+		"export type Pair = {",                    // 38
+		"  a: string",                             // 39
+		"}",                                       // 40
+		"export enum Color {",                     // 41
+		"  Red,",                                  // 42
+		"}",                                       // 43
+		"export const obj = {",                    // 44
+		"  a: 1,",                                 // 45
+		"}",                                       // 46
+		"export const first = 1,",                 // 47
+		"  second = [",                            // 48
+		"    2,",                                  // 49
+		"  ]",                                     // 50
+		"export const { left, right } = {",        // 51
+		"  left: 1, right: 2,",                    // 52
+		"}",                                       // 53
+		"export const wrapped = function named() {", // 54
+		"}", // 55
+		"",
+	}, "\n")
+	view := strings.Join([]string{
+		"import { memo } from 'react'",     // 1
+		"export const View = memo(() => (", // 2
+		"  <div>{`}`}</div>",               // 3
+		"))",                               // 4
+		"export default function () {",     // 5
+		"  return <View />",                // 6
+		"}",                                // 7
+		"",
+	}, "\n")
+	cjs := "exports.index = function (req, res) {\n  res.end()\n}\n// tail\n"
+
+	ff := extractAll(t, map[string]string{"src/a.ts": src, "src/screen.tsx": view, "src/c.js": cjs}, false)
+	got := spans(ff, "src/a.ts")
+	checkSpans(t, got, map[string][2]int{
+		"src.outer":       {1, 6},
+		"src.one":         {8, 8},
+		"src.tmpl":        {10, 13},
+		"src.over":        {16, 17},
+		"src.Svc":         {19, 34},
+		"src.Svc.run":     {23, 24},
+		"src.Svc.size":    {28, 28},
+		"src.Svc.handler": {29, 30},
+		"src.Svc.max":     {32, 32},
+		"src.Shape":       {35, 37},
+		"src.Pair":        {38, 40},
+		"src.Color":       {41, 43},
+		"src.obj":         {44, 46},
+		"src.first":       {47, 47},
+		"src.second":      {47, 50},
+		"src.left":        {51, 53},
+		"src.wrapped":     {54, 55},
+	})
+	if _, nested := got["src.inner"]; nested {
+		t.Errorf("nested function gained a fact: end lines must not add symbols")
+	}
+	// The getter and setter share one identity; each keeps its own span.
+	var accessors [][2]int
+	for _, f := range ff {
+		if f.Name == "src.Svc.size" {
+			accessors = append(accessors, [2]int{f.Line, f.EndLine})
+		}
+	}
+	if len(accessors) != 2 || accessors[0] != [2]int{25, 27} || accessors[1] != [2]int{28, 28} {
+		t.Errorf("accessor spans = %v, want [25 27] and [28 28]", accessors)
+	}
+	checkSpans(t, spans(ff, "src/screen.tsx"), map[string][2]int{"src.View": {2, 4}})
+	checkSpans(t, spans(ff, "src/c.js"), map[string][2]int{"src.index": {1, 3}})
+}
+
+func TestExtract_DeclarationEndLinesUncertain(t *testing.T) {
+	ff := extractAll(t, map[string]string{
+		"src/a.ts": "export function ok() {\n}\nexport function broken() {\n  const = ;\n}\n",
+		"src/b.ts": "export function stray() {\n} }\n",
+		"src/c.ts": "export function unclosed() {\n  return 1\n",
+	}, false)
+	checkSpans(t, spans(ff, "src/a.ts"), map[string][2]int{"src.ok": {1, 2}})
+	for _, f := range ff {
+		switch f.Name {
+		case "src.broken", "src.stray", "src.unclosed":
+			if f.EndLine != 0 {
+				t.Errorf("%s: end_line = %d on unparsed source, want none", f.Name, f.EndLine)
+			}
+		}
+	}
+}
+
+func TestExtract_DeclarationEndLinesSFCOffset(t *testing.T) {
+	ff := extractAll(t, map[string]string{
+		"src/a.vue":    "<template>\n  <div/>\n</template>\n<script setup lang=\"ts\">\nfunction go() {\n  return 1\n}\n</script>\n",
+		"src/b.svelte": "<div/>\n<script lang=\"ts\">\nfunction go2() {\n}\n</script>\n",
+	}, false)
+	checkSpans(t, spans(ff, "src/a.vue"), map[string][2]int{"src.go": {5, 7}})
+	checkSpans(t, spans(ff, "src/b.svelte"), map[string][2]int{"src.go2": {3, 4}})
+}
+
+// An overlay outside a TypeScript declaration's span bound to it before the span
+// was recorded; recording it must not move or drop the edge.
+func TestDeclarationEndLinesKeepOverlayBinding(t *testing.T) {
+	base := []facts.Fact{{Kind: facts.KindSymbol, Name: "src.f", File: "src/a.ts", Line: 1, EndLine: 5,
+		Props: map[string]any{"language": "typescript"}}}
+	overlay := facts.Fact{Kind: facts.KindSymbol, Name: "f", File: "src/a.ts", Line: 20,
+		Relations: []facts.Relation{{Kind: facts.RelFSMDispatches, Target: "event"}}}
+	merged := mergeFSMFacts(base, []facts.Fact{overlay})
+	if len(merged) != 1 || len(merged[0].Relations) != 1 {
+		t.Fatalf("overlay binding changed: %+v", merged)
+	}
+}

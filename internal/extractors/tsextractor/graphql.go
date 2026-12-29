@@ -1453,10 +1453,11 @@ func graphqlResolverHandler(kinds *tsutil.KindTable, value *sitter.Node, src []b
 	case "arrow_function", "function_expression", "function_declaration":
 		name := dir + "." + routeName
 		return name, &facts.Fact{
-			Kind: facts.KindSymbol,
-			Name: name,
-			File: relFile,
-			Line: line,
+			Kind:    facts.KindSymbol,
+			Name:    name,
+			File:    relFile,
+			Line:    line,
+			EndLine: declEndLine(value),
 			Props: map[string]any{
 				"symbol_kind": facts.SymbolFunc,
 				"exported":    false,
