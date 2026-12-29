@@ -164,6 +164,8 @@ export function thenPattern() { return import('../lib/a').then(({ helper, table:
 export function thenName() { return import('../lib/a').then(m => m.LIMIT) }
 export async function inline() { return (await import('../lib/a')).table }
 export function required() { const { helper } = require('../lib/a'); helper() }
+export function unpacked() { const { table: t, LIMIT, ...rest } = all; return [t, LIMIT, rest] }
+const { table: one, LIMIT: two } = all
 export function requiredMember() { return require('../lib/a').LIMIT }
 `), "app/use.tsx")
 	wantLinks(t, ff, "app.space", "uses_type lib.User", "uses_value lib.LIMIT", "calls lib.helper")
@@ -176,6 +178,12 @@ export function requiredMember() { return require('../lib/a').LIMIT }
 	wantLinks(t, ff, "app.inline", "uses_value lib.table")
 	wantLinks(t, ff, "app.required", "calls lib.helper")
 	wantLinks(t, ff, "app.requiredMember", "uses_value lib.LIMIT")
+	wantLinks(t, ff, "app.unpacked", "uses_value lib.table", "uses_value lib.LIMIT")
+	// At module level each name reads only its own export.
+	wantLinks(t, ff, "app.one", "uses_value lib.table")
+	wantNoLink(t, ff, "app.one", "lib.LIMIT")
+	wantLinks(t, ff, "app.two", "uses_value lib.LIMIT")
+	wantNoLink(t, ff, "app.two", "lib.table")
 }
 
 func TestUsesLinks_SameFileAndMembers(t *testing.T) {
@@ -218,11 +226,14 @@ register(table, LIMIT)
 helper()
 let pending: User
 export { main }
+let cursor = 0
+;({ at: cursor } = window)
 export { other } from '../lib/unrelated'
 `), "app/use.tsx")
 	wantLinks(t, ff, "app.inside", "calls lib.helper", "uses_value lib.LIMIT")
 	wantLinks(t, ff, "app/use.tsx",
-		"uses_value lib.table", "uses_value lib.LIMIT", "calls lib.helper", "uses_value lib.main", "uses_value lib.other")
+		"uses_value lib.table", "uses_value lib.LIMIT", "calls lib.helper", "uses_value lib.main", "uses_value lib.other",
+		"uses_value app.cursor")
 	// `pending` is its own node, so it is the source.
 	wantLinks(t, ff, "app.pending", "uses_type lib.User")
 }
@@ -262,4 +273,36 @@ func fileReferences(ff []facts.Fact, file string) facts.Fact {
 		return facts.Fact{}
 	}
 	return out
+}
+
+// A declaration whose extent is not certain (it has no end_line) may not
+// contain what its error-recovered tree says it does, so the file link stays.
+func TestUsesLinks_UncertainExtentKeepsFile(t *testing.T) {
+	ff := extractUses(t, usesFiles(`import { LIMIT } from '../lib/a'
+export function broken() { const a = ; return LIMIT }
+`), "app/use.tsx")
+	for _, f := range ff {
+		if f.Name == "app.broken" && f.EndLine != 0 {
+			t.Fatal("fixture must yield a declaration without end_line")
+		}
+	}
+	wantLinks(t, ff, "app.broken", "uses_value lib.LIMIT")
+	wantLinks(t, ff, "app/use.tsx", "uses_value lib.LIMIT")
+}
+
+// A package's JSX tag is not a neighbour's symbol, and a parameter that hides
+// an import is not the import.
+func TestUsesLinks_ExternalTagsAndShadowedMembers(t *testing.T) {
+	ff := extractUses(t, usesFiles(`import { View } from 'react-native'
+import * as RN from 'react-native'
+import { LIMIT } from '../lib/a'
+export function screen() { return <View><RN.Text /><div /></View> }
+export function pick(list: any[]) { return list.some((LIMIT) => LIMIT.id) }
+`), "app/use.tsx")
+	for _, target := range []string{"app.View", "app.Text", "app.RN.Text", "app.div"} {
+		wantNoLink(t, ff, "app.screen", target)
+		wantNoLink(t, ff, "app/use.tsx", target)
+	}
+	wantNoLink(t, ff, "app.pick", "lib.LIMIT")
+	wantNoLink(t, ff, "app/use.tsx", "lib.LIMIT")
 }

@@ -1,6 +1,7 @@
 package tsextractor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/enola-labs/enola/internal/extractors/extcoverage"
@@ -4470,14 +4471,6 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	frLookup := func(name string) (target, file string, ok, shadowed bool) {
 		return frLookupNS(name, false)
 	}
-	valueShadowed := func(name string) bool {
-		for i := len(frShadows) - 1; i >= 0; i-- {
-			if frShadows[i][name] {
-				return true
-			}
-		}
-		return false
-	}
 	// frNamespace resolves a name bound to a whole module.
 	frNamespace := func(name string) (dir, file string, ok bool) {
 		nested := frFnNesting > 0
@@ -4620,6 +4613,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			}
 		}
 	}
+	hasVar := bytes.Contains(src, []byte("var "))
 	var walk func(n *sitter.Node)
 	var path []*sitter.Node // the node being visited and its ancestors
 	visit := func(n *sitter.Node) {
@@ -4629,8 +4623,10 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			frFnNesting++
 			frPush(tsFunctionParamNames(kinds, n, src)...)
 			top := len(frShadows) - 1
-			for _, name := range tsHoistedVarNames(kinds, n, src) {
-				frShadows[top][name] = true
+			if hasVar {
+				for _, name := range tsHoistedVarNames(kinds, n, src) {
+					frShadows[top][name] = true
+				}
 			}
 			for _, name := range tsTypeBindings(kinds, n, src) {
 				frTypeShadows[top][name] = true
@@ -4730,6 +4726,19 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		switch kind {
 		case "import_statement":
 			return // binding sites, not uses
+		case "variable_declarator":
+			// `const { a, b: c } = ns` reads the module's a and b.
+			value, pattern := n.ChildByFieldName("value"), n.ChildByFieldName("name")
+			if value != nil && pattern != nil && kindOf(kinds, value) == "identifier" && kindOf(kinds, pattern) == "object_pattern" {
+				if dir, file, ok := frNamespace(nodeText(value, src)); ok {
+					for _, b := range objectPatternImportBindings(kinds, pattern, src) {
+						useMember(n, dir, file, b.export, tsUseValue)
+						if len(uses) > 0 {
+							uses[len(uses)-1].only = b.local
+						}
+					}
+				}
+			}
 		case "export_clause":
 			// `export { a } from './y'` names y's exports, not this file's bindings.
 			if p := n.Parent(); p != nil && p.ChildByFieldName("source") != nil {
@@ -4784,9 +4793,11 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 					useMember(n, dir, file, nodeText(prop, src), tsValueUseKind(kinds, n, up))
 					return
 				}
-				if t, ok := internal[name]; ok {
-					add(n, t, internalFiles[name], tsValueUseKind(kinds, obj, path)) // Foo.bar on imported Foo marks Foo used
-				} else if owner := topElements[name]; owner != "" && named && !valueShadowed(name) {
+				if t, file, ok, shadowed := frLookup(name); ok {
+					add(n, t, file, tsValueUseKind(kinds, obj, path)) // Foo.bar on imported Foo marks Foo used
+				} else if shadowed {
+					// a local value: neither an import nor a declaration of this file
+				} else if owner := topElements[name]; owner != "" && named {
 					if member := memberElements[owner+"."+nodeText(prop, src)]; member != "" {
 						add(n, member, ctx.relFile, tsValueUseKind(kinds, n, up))
 					}
@@ -4821,7 +4832,12 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 						bound = true
 					}
 				}
-				if !bound {
+				// A tag bound by a package import names nothing in this repository.
+				root := nameNode
+				for root.NamedChildCount() > 0 {
+					root = root.NamedChild(0)
+				}
+				if !bound && !externalLocals[nodeText(root, src)] {
 					add(n, resolveJSXTag(kinds, nameNode, src, ctx.dir, internal, namespaces), jsxTagFile(kinds, nameNode, src, internalFiles, namespaceFiles, ctx.localNames, ctx.relFile), tsUseCall)
 				}
 			}

@@ -15,7 +15,7 @@ import (
 // uses. A use inside a declaration belongs to the innermost declaration that
 // emitted a symbol fact; only module-level code leaves the file as the source.
 // A file therefore keeps its link to a target only when module-level code uses
-// that target.
+// that target, or a declaration of uncertain extent (no end_line) does.
 
 // tsUseKind orders the ways a source can use a target. One link is kept per
 // (source, target), and the strongest use names it.
@@ -42,6 +42,7 @@ type tsUse struct {
 	pos          uint // byte offset of the reference
 	target, file string
 	kind         tsUseKind
+	only         string // the one bound name this use belongs to, when a destructuring binds several
 }
 
 // tsDeclSpan is the byte range of a declaration that emitted a symbol fact.
@@ -133,14 +134,15 @@ func attributeUses(elements []facts.Fact, spans []tsDeclSpan, uses []tsUse) (mod
 			open = open[:len(open)-1]
 		}
 		key := tsUseKey{u.target, u.file}
-		attributed := false
+		attributed, certain := false, true
 		if len(open) > 0 {
 			for _, s := range open[len(open)-1] {
 				i, ok := index[factKey{s.name, s.line}]
-				if !ok {
+				if !ok || (u.only != "" && len(open[len(open)-1]) > 1 && !strings.HasSuffix(s.name, "."+u.only)) {
 					continue
 				}
 				attributed = true
+				certain = certain && elements[i].EndLine > 0
 				if elements[i].Name == u.target && (u.file == "" || u.file == elements[i].File) {
 					continue // recursion and self-reference are not links
 				}
@@ -155,7 +157,10 @@ func attributeUses(elements []facts.Fact, spans []tsDeclSpan, uses []tsUse) (mod
 		}
 		if attributed {
 			inElements[key] = true
-			continue
+			if certain {
+				continue
+			}
+			// The error-recovered range may cover module-level code.
 		}
 		module.add(key, u.kind)
 	}
@@ -221,6 +226,18 @@ func tsIsBindingName(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node)
 		return false
 	}
 	p := up[len(up)-1]
+	// `({ a: x } = y)` and `[x] = y` write names declared elsewhere.
+	for i := len(up) - 1; i >= 0; i-- {
+		switch kindOf(kinds, up[i]) {
+		case "object_pattern", "array_pattern", "pair_pattern", "rest_pattern", "object_assignment_pattern", "assignment_pattern":
+			continue
+		case "assignment_expression":
+			if i < len(up)-1 {
+				return false
+			}
+		}
+		break
+	}
 	is := func(field string) bool { return tsSameNode(p.ChildByFieldName(field), n) }
 	switch kindOf(kinds, p) {
 	case "variable_declarator", "function_declaration", "function_expression", "function_signature",
@@ -355,12 +372,16 @@ func tsTypeBindings(kinds *tsutil.KindTable, n *sitter.Node, src []byte) []strin
 			names = append(names, nodeText(id, src))
 		}
 	}
-	if params := n.ChildByFieldName("type_parameters"); params != nil {
-		for i := range params.NamedChildCount() {
-			add(params.NamedChild(i).ChildByFieldName("name"))
+	switch kind := kindOf(kinds, n); kind {
+	case "function_declaration", "function_expression", "generator_function_declaration", "generator_function",
+		"arrow_function", "method_definition", "method_signature", "abstract_method_signature", "function_signature",
+		"call_signature", "construct_signature", "function_type", "constructor_type",
+		"class_declaration", "abstract_class_declaration", "class", "interface_declaration", "type_alias_declaration":
+		if params := n.ChildByFieldName("type_parameters"); params != nil {
+			for i := range params.NamedChildCount() {
+				add(params.NamedChild(i).ChildByFieldName("name"))
+			}
 		}
-	}
-	switch kindOf(kinds, n) {
 	case "index_signature":
 		if clause := findChildByKind(kinds, n, "mapped_type_clause"); clause != nil {
 			add(clause.ChildByFieldName("name"))
