@@ -242,3 +242,116 @@ export function outer() {
 	wantNoLink(t, ff, "app.gap", "lib.T")
 	wantLinks(t, ff, "app/x.ts", "uses_type lib.T")
 }
+
+// `import * as api; export {api}` passes a module on, past any star.
+func TestUsesLinks_LocalExportOfNamespaceImport(t *testing.T) {
+	files := map[string]string{
+		"lib/lib.ts":   "export function fn() {}\n",
+		"two/two.ts":   "export function fn() {}\n",
+		"bar/a.ts":     "export * as api from '../lib/lib'\n",
+		"bar/same.ts":  "export * from './a'\nimport * as api from '../lib/lib'\nexport { api }\n",
+		"bar/other.ts": "export * from './a'\nimport * as space from '../two/two'\nexport { space as api }\n",
+		"bar/chain.ts": "export { api as again } from './other'\n",
+		"app/use.ts": `import { api } from '../bar/same'
+import { api as second } from '../bar/other'
+import { again } from '../bar/chain'
+export const probe = api.fn()
+export const probeOther = second.fn()
+export const probeChain = again.fn()
+`,
+	}
+	ff := extractUses(t, files, "app/use.ts")
+	wantLinks(t, ff, "app.probe", "calls lib.fn")
+	wantLinks(t, ff, "app.probeOther", "calls two.fn")
+	wantNoLink(t, ff, "app.probeOther", "lib.fn")
+	wantLinks(t, ff, "app.probeChain", "calls two.fn")
+}
+
+func TestUsesLinks_MethodSignatureParameters(t *testing.T) {
+	ff := extractUses(t, map[string]string{
+		"lib/a.ts": "export function fn() {}\nexport type T = 1\nexport function other() {}\n",
+		"app/use.ts": `import { fn, T, other } from '../lib/a'
+export class C {
+  method(fn: T): typeof fn
+  method(x: any) { return x }
+}
+export interface I { run(other: T): typeof other }
+export abstract class A { abstract go(fn: T): typeof fn }
+`,
+	}, "app/use.ts")
+	wantLinks(t, ff, "app.C.method", "uses_type lib.T")
+	wantNoLink(t, ff, "app.C.method", "lib.fn")
+	wantNoLink(t, ff, "app.I", "lib.other")
+	wantNoLink(t, ff, "app.A", "lib.fn")
+}
+
+// A comment before the callee does not change what is called.
+func TestUsesLinks_CommentedCallee(t *testing.T) {
+	ff := extractUses(t, map[string]string{
+		"lib/a.ts": "export function fn() {}\nexport class Panel {}\n",
+		"app/use.ts": `import { fn, Panel } from '../lib/a'
+export const d = (/* hi */ fn)()
+export const p = (/*#__PURE__*/ fn!)()
+export const n = new (/* note */ Panel)()
+export const c = ((/* a */ /* b */ fn) as any)()
+export async function w() { return await /* why */ fn<string>() }
+`,
+	}, "app/use.ts")
+	for _, source := range []string{"app.d", "app.p", "app.c", "app.w"} {
+		wantLinks(t, ff, source, "calls lib.fn")
+	}
+	wantLinks(t, ff, "app.n", "calls lib.Panel")
+}
+
+// The value and the type of one exported name can be declared apart.
+func TestUsesLinks_ExportedValueAndTypeApart(t *testing.T) {
+	files := map[string]string{
+		"lib/lib.ts":   "export interface T { a: 1 }\nexport const V = 1\n",
+		"out/out.ts":   "import type { T } from '../lib/lib'\nconst T = 8\nexport { T }\n",
+		"out/plain.ts": "import { T as Renamed } from '../lib/lib'\nconst Renamed = 8\nexport { Renamed as T }\n",
+		"out/rev.ts":   "import { V } from '../lib/lib'\ntype V = string\nexport { V }\n",
+		"out/only.ts":  "import type { T } from '../lib/lib'\nconst T = 8\nexport type { T }\n",
+		"bar/star.ts":  "export * from '../out/out'\n",
+		"bar/named.ts": "export { T as U } from '../out/out'\n",
+		"app/use.ts": `import { T } from '../out/out'
+import { T as P } from '../out/plain'
+import { V } from '../out/rev'
+import { T as O } from '../out/only'
+import { T as S } from '../bar/star'
+import { U } from '../bar/named'
+import * as ns from '../out/out'
+export type G = ns.T
+export type A = T
+export const a = T
+export type B = P
+export type C = V
+export const c = V
+export type D = O
+export type E = S
+export type F = U
+`,
+		"app/re.ts":  "export { T } from '../out/out'\n",
+		"app/reT.ts": "export type { T } from '../out/out'\n",
+	}
+	out := extractUses(t, files, "out/out.ts")
+	wantLinks(t, out, "out/out.ts", "uses_type lib.T", "uses_value out.T")
+	rev := extractUses(t, files, "out/rev.ts")
+	wantLinks(t, rev, "out/rev.ts", "uses_value lib.V", "uses_type out.V")
+	only := extractUses(t, files, "out/only.ts")
+	wantLinks(t, only, "out/only.ts", "uses_type lib.T")
+	wantNoLink(t, only, "out/only.ts", "out.T")
+	ff := extractUses(t, files, "app/use.ts")
+	for _, source := range []string{"app.A", "app.B", "app.D", "app.E", "app.F", "app.G"} {
+		wantLinks(t, ff, source, "uses_type lib.T")
+		wantNoLink(t, ff, source, "out.T")
+	}
+	wantLinks(t, ff, "app.a", "uses_value out.T")
+	wantNoLink(t, ff, "app.a", "lib.T")
+	wantLinks(t, ff, "app.C", "uses_type out.V")
+	wantLinks(t, ff, "app.c", "uses_value lib.V")
+	wantLinks(t, extractUses(t, files, "app/re.ts"), "app/re.ts", "uses_value out.T", "uses_type lib.T")
+	got := useLinks(extractUses(t, files, "app/reT.ts"), "app/reT.ts")
+	if len(got) != 1 || got[0] != "uses_type lib.T" {
+		t.Errorf("type re-export: %v", got)
+	}
+}

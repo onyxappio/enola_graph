@@ -4139,6 +4139,8 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	var reexports []facts.Relation            // proven source-export targets of `export { x } from './y'`
 	var defaultRefs []facts.Relation          // proven default-export targets of default-imported modules
 	typeReexports := map[int]bool{}           // indexes of reexports written as types only
+	var typeReexportSides []facts.Relation    // types that are declared apart from the re-exported value
+	internalTypes := map[string][2]string{}   // local name -> type target and file, when apart from the value
 
 	note := func(f string) {
 		if ctx.sideReads == nil {
@@ -4165,6 +4167,22 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		if file != "" {
 			internalFiles[local] = file
 		}
+	}
+	// typeTarget resolves the type of an export whose value is declared elsewhere.
+	typeTarget := func(indexPath, exportName string) (target, file string, ok bool) {
+		var hops []string
+		side, ok := followTypeSide(indexPath, exportName, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, func(f string) { hops = append(hops, f) }, map[string]bool{})
+		if !ok {
+			return "", "", false
+		}
+		for _, hop := range hops {
+			note(hop)
+		}
+		if side.own {
+			return factpath.Dir(side.module) + "." + side.name, side.module, true
+		}
+		target, file = bindImportedSymbol(factpath.Dir(side.module), side.module, side.name, "", true, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, note)
+		return target, file, true
 	}
 	// resolveModule resolves an import specifier to its owning module directory and,
 	// when the backing file is known, that file's path (for computing the module's
@@ -4207,6 +4225,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				case "identifier": // default import: `import Foo from './x'`
 					local := nodeText(c, src)
 					bind(local, moduleDir, "default", indexPath, "", indexPath != "")
+					if target, file, ok := typeTarget(indexPath, "default"); ok {
+						internalTypes[local] = [2]string{target, file}
+					}
 					// A default import IS a use of the module's default export.
 					if indexPath != "" {
 						target, file := bindImportedSymbol(moduleDir, indexPath, "default", "", indexPath != "", ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, note)
@@ -4250,6 +4271,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 							}
 						}
 						bind(local, moduleDir, exportName, indexPath, resolved, indexPath != "")
+						if target, file, ok := typeTarget(indexPath, exportName); ok {
+							internalTypes[local] = [2]string{target, file}
+						}
 						if indexPath != "" {
 							// A side read is recorded only when the chain ends in a
 							// namespace: the direct import already covers the rest.
@@ -4291,7 +4315,17 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 					if !ok {
 						continue
 					}
-					if tsExportIsTypeOnly(kinds, child, spec, src) {
+					typeOnly := tsExportIsTypeOnly(kinds, child, spec, src)
+					sideTarget, sideFile, apart := typeTarget(indexPath, orig)
+					if apart && typeOnly {
+						typeReexports[len(reexports)] = true
+						reexports = append(reexports, facts.Relation{Kind: facts.RelCalls, Target: sideTarget, TargetFile: sideFile})
+						continue
+					}
+					if apart {
+						typeReexportSides = append(typeReexportSides, facts.Relation{Target: sideTarget, TargetFile: sideFile})
+					}
+					if typeOnly {
 						typeReexports[len(reexports)] = true
 					}
 					// Target the SOURCE export (orig), never the public alias.
@@ -4489,6 +4523,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		if typeSpace && moduleTypes[name] || !typeSpace && moduleValues[name] {
 			return "", "", false, false
 		}
+		if side, found := internalTypes[name]; found && typeSpace {
+			return side[0], side[1], true, false
+		}
 		if t, found := internal[name]; found {
 			return t, internalFiles[name], true, false
 		}
@@ -4533,6 +4570,11 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	// useMember records `<module>.<name>` for a module expression.
 	useMember := func(at *sitter.Node, moduleDir, moduleFile, name string, k tsUseKind) {
 		target, file := bindNamespaceExport(moduleDir, moduleFile, name, ctx, sideNote)
+		if k == tsUseType && ctx.knownFiles[filepath.ToSlash(moduleFile)] {
+			if t, f, ok := typeTarget(moduleFile, name); ok {
+				target, file = t, f
+			}
+		}
 		add(at, target, file, k)
 	}
 	// useName records a use of a bare name declared elsewhere or in this file.
@@ -4711,7 +4753,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				signatureBodies = append(signatureBodies, body)
 			}
 		}
-		if kind == "function_signature" {
+		if kind == "function_signature" || kind == "method_signature" || kind == "abstract_method_signature" {
 			// Its parameters hide outer names in `typeof` within the signature.
 			frPush(tsFunctionParamNames(kinds, n, src)...)
 			defer frPop()
@@ -4831,8 +4873,15 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			}
 			typeSpace := kind == "type_identifier"
 			if len(up) > 2 && kindOf(kinds, up[len(up)-1]) == "export_specifier" {
+				typeOnly := tsExportIsTypeOnly(kinds, up[len(up)-3], up[len(up)-1], src)
+				if !typeOnly && internal[name] != "" && moduleValues[name] != moduleTypes[name] {
+					// An import and a declaration of one name: both go out.
+					useName(n, name, true, tsUseType)
+					useName(n, name, false, tsUseValue)
+					return
+				}
 				// `export type {T}`, `export {type T}`, or passing on a type import.
-				typeSpace = typeOnlyImportLocals[name] || tsExportIsTypeOnly(kinds, up[len(up)-3], up[len(up)-1], src)
+				typeSpace = typeOnly || typeOnlyImportLocals[name]
 			}
 			use := tsUseType
 			if !typeSpace {
@@ -5021,6 +5070,13 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		k := tsUseValue
 		if typeReexports[i] && !javaScript {
 			k = tsUseType
+		}
+		module.add(tsUseKey{t.Target, t.TargetFile}, k)
+	}
+	for _, t := range typeReexportSides {
+		k := tsUseType
+		if javaScript {
+			k = tsUseValue
 		}
 		module.add(tsUseKey{t.Target, t.TargetFile}, k)
 	}

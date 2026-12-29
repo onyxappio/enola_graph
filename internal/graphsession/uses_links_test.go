@@ -121,3 +121,39 @@ func TestUsesLinksExplicitExportDeltaEqualsCold(t *testing.T) {
 	writeFile(t, dir, "src/both.ts", star)
 	check("star again", true, false)
 }
+
+// The type and the value of a re-exported name follow edits behind a barrel.
+func TestUsesLinksValueAndTypeApartDeltaEqualsCold(t *testing.T) {
+	const apart = "import type { T } from './lib';\nconst T = 8;\nexport { T };\n"
+	dir := setupTSRepo(t, map[string]string{
+		"src/lib.ts": "export interface T { a: 1 }\nexport function fn() {}\n",
+		"src/out.ts": apart,
+		"src/bar.ts": "export * from './out';\n",
+		"src/use.ts": "import { T } from './bar';\nexport type A = T;\n",
+	})
+	eng := testEngine(t, dir)
+	sink := &graphstream.MemorySink{}
+	opts := Options{StateDir: filepath.Join(dir, ".enola", "state"), AuthoritativeFiles: true}
+	check := func(step, want string) {
+		t.Helper()
+		if _, err := Run(context.Background(), eng, dir, sink, opts); err != nil {
+			t.Fatal(err)
+		}
+		c := applyGraph(t, sink)
+		assertAppliedEqualsCold(t, c, coldConsumer(t, eng, dir))
+		var got []string
+		for _, e := range c.Edges[ownerKey("src/use.ts")] {
+			if e.Kind == facts.RelUsesType && e.Resolution == graphstream.ResResolved {
+				got = append(got, nodeByID(c, e.TargetID).File)
+			}
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("%s: type link to %v, want %s", step, got, want)
+		}
+	}
+	check("apart", "src/lib.ts")
+	writeFile(t, dir, "src/out.ts", "export type T = string;\n")
+	check("local", "src/out.ts")
+	writeFile(t, dir, "src/out.ts", apart)
+	check("apart again", "src/lib.ts")
+}

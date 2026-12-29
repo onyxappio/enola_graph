@@ -312,11 +312,26 @@ func tsValueUseKind(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node) 
 func tsIsTransparent(kinds *tsutil.KindTable, wrapper, n *sitter.Node) bool {
 	switch kindOf(kinds, wrapper) {
 	case "parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression":
-		return tsSameNode(wrapper.NamedChild(0), n)
+		return tsSameNode(tsOperand(kinds, wrapper, false), n)
 	case "type_assertion":
-		return tsSameNode(wrapper.NamedChild(wrapper.NamedChildCount()-1), n)
+		return tsSameNode(tsOperand(kinds, wrapper, true), n)
 	}
 	return false
+}
+
+// tsOperand is the first, or last, named child of n that is not a comment.
+func tsOperand(kinds *tsutil.KindTable, n *sitter.Node, last bool) *sitter.Node {
+	count := n.NamedChildCount()
+	for i := range count {
+		j := i
+		if last {
+			j = count - 1 - i
+		}
+		if c := n.NamedChild(j); kindOf(kinds, c) != "comment" {
+			return c
+		}
+	}
+	return nil
 }
 
 // tsIsAwaitedGeneric reports the grammar's reading of `await f<T>()`, which
@@ -326,7 +341,7 @@ func tsIsAwaitedGeneric(kinds *tsutil.KindTable, above []*sitter.Node, n *sitter
 		return false
 	}
 	wrapper, call := above[len(above)-1], above[len(above)-2]
-	return kindOf(kinds, wrapper) == "await_expression" && tsSameNode(wrapper.NamedChild(0), n) &&
+	return kindOf(kinds, wrapper) == "await_expression" && tsSameNode(tsOperand(kinds, wrapper, false), n) &&
 		kindOf(kinds, call) == "call_expression" && tsSameNode(call.ChildByFieldName("function"), wrapper) &&
 		call.ChildByFieldName("type_arguments") != nil
 }

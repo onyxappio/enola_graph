@@ -43,7 +43,10 @@ type namedExportIndex struct {
 	stars      []string
 	// claimed lists names this file exports explicitly without a target that
 	// could be indexed. They still win over `export *`.
-	claimed     map[string]bool
+	claimed map[string]bool
+	// typeSides holds the exported names whose type comes from somewhere else
+	// than their value: one is declared here, the other imported.
+	typeSides   map[string]typeSide
 	defaultName string // proven default export symbol; empty if the file has none
 	empty       bool
 	// contextFree is what buildNamedExportIndex reported for this object, kept
@@ -246,6 +249,9 @@ func mergeNamedExportIndex(dst, src *namedExportIndex) {
 	for k := range src.claimed {
 		dst.claim(k)
 	}
+	for k, v := range src.typeSides {
+		dst.setTypeSide(k, v)
+	}
 	for k, v := range src.namespaces {
 		if dst.namespaces == nil {
 			dst.namespaces = map[string]string{}
@@ -318,6 +324,7 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 	localBind := map[string]bool{}
 	collectModuleBindings(kinds, root, src, fileDir, aliases, knownFiles, imported, unresolved, localBind)
 	idx.unresolved = unresolved
+	moduleValues, moduleTypes := tsModuleNames(kinds, root, src)
 
 	for i := range root.ChildCount() {
 		child := root.Child(i)
@@ -371,10 +378,7 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 			}
 			if ns := findChildByKind(kinds, child, "namespace_export"); ns != nil {
 				if ns.NamedChildCount() > 0 {
-					if idx.namespaces == nil {
-						idx.namespaces = map[string]string{}
-					}
-					idx.namespaces[nodeText(ns.NamedChild(0), src)] = mod
+					idx.setNamespace(nodeText(ns.NamedChild(0), src), mod)
 				}
 				continue
 			}
@@ -409,6 +413,34 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 				if !ok {
 					continue
 				}
+				// `import * as ns from './x'; export { ns }` passes the module on
+				// as `export * as ns from './x'` does.
+				bind, isImport := imported[local]
+				if isImport && bind[1] == "*" && !localBind[local] {
+					contextFree = false
+					idx.setNamespace(exported, bind[0])
+					continue
+				}
+				// An import and a declaration of one name, each in its own
+				// space: the export passes both on.
+				if value, typ := moduleValues[local], moduleTypes[local]; isImport && value != typ && bind[1] != "*" {
+					contextFree = false
+					switch {
+					case tsExportIsTypeOnly(kinds, child, spec, src):
+						if value {
+							idx.named[exported] = append(idx.named[exported], bind)
+							continue
+						}
+					case value:
+						idx.local[exported] = true
+						idx.setTypeSide(exported, typeSide{module: bind[0], name: bind[1]})
+						continue
+					default:
+						idx.named[exported] = append(idx.named[exported], bind)
+						idx.setTypeSide(exported, typeSide{module: file, name: local, own: true})
+						continue
+					}
+				}
 				if !localBind[local] {
 					// Whether this name is a re-export or a local one is decided
 					// by the import map, which resolution built; the outcome is
@@ -419,7 +451,7 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 						idx.claim(exported)
 						continue
 					}
-					if bind, ok := imported[local]; ok {
+					if isImport {
 						idx.named[exported] = append(idx.named[exported], bind)
 						continue
 					}
@@ -430,6 +462,65 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 	}
 	idx.contextFree = contextFree
 	return idx, contextFree
+}
+
+// typeSide is where the type of an exported name is declared: name in module,
+// followed like an import unless it is module's own declaration.
+type typeSide struct {
+	module, name string
+	own          bool
+}
+
+func (idx *namedExportIndex) setTypeSide(exported string, side typeSide) {
+	if idx.typeSides == nil {
+		idx.typeSides = map[string]typeSide{}
+	}
+	idx.typeSides[exported] = side
+}
+
+func (idx *namedExportIndex) setNamespace(exported, module string) {
+	if idx.namespaces == nil {
+		idx.namespaces = map[string]string{}
+	}
+	idx.namespaces[exported] = module
+}
+
+// followTypeSide finds the type of exportName when some file on the way takes
+// it from elsewhere than the value. ok is false when value and type agree.
+func followTypeSide(file, exportName string, readSrc func(string) []byte, aliases map[string]tsAlias, knownFiles map[string]bool, cache *namedExportCache, note func(string), seen map[string]bool) (typeSide, bool) {
+	file = filepath.ToSlash(file)
+	key := file + "\x00" + exportName
+	if file == "" || exportName == "" || readSrc == nil || seen[key] {
+		return typeSide{}, false
+	}
+	seen[key] = true
+	if note != nil {
+		note(file)
+	}
+	idx := cache.index(file, readSrc, aliases, knownFiles)
+	if idx == nil || idx.empty {
+		return typeSide{}, false
+	}
+	if side, ok := idx.typeSides[exportName]; ok {
+		return side, true
+	}
+	if idx.local[exportName] {
+		return typeSide{}, false
+	}
+	for _, hop := range idx.named[exportName] {
+		if side, ok := followTypeSide(hop[0], hop[1], readSrc, aliases, knownFiles, cache, note, seen); ok {
+			return side, true
+		}
+	}
+	if idx.explicit(exportName) {
+		return typeSide{}, false
+	}
+	for _, star := range idx.stars {
+		if side, ok := followTypeSide(star, exportName, readSrc, aliases, knownFiles, cache, note, seen); ok {
+			return side, true
+		}
+	}
+	return typeSide{}, false
 }
 
 func (idx *namedExportIndex) claim(name string) {
@@ -774,6 +865,9 @@ func (idx *namedExportIndex) surface() []string {
 	}
 	for name := range idx.claimed {
 		out = append(out, "claimed:"+name)
+	}
+	for name, side := range idx.typeSides {
+		out = append(out, "type:"+name+"="+side.module+"#"+side.name)
 	}
 	for name, mod := range idx.namespaces {
 		out = append(out, "namespace:"+name+"="+mod)
