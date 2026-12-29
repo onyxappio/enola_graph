@@ -114,6 +114,8 @@ export function B6() { return <main><span /></main> }
 export function B7() { return <my-element /> }
 export function Ok() { return <NS.Widget /> }
 export function Ok2() { return <M.Item></M.Item> }
+const Ctx = { Provider: () => null }
+export function Shadowed(Ctx: any) { return <Ctx.Provider /> }
 `,
 	}
 	ff := extractUses(t, files, "app/use.tsx")
@@ -124,6 +126,7 @@ export function Ok2() { return <M.Item></M.Item> }
 	}
 	wantLinks(t, ff, "app.Ok", "calls lib.Widget")
 	wantLinks(t, ff, "app.Ok2", "calls lib.Menu")
+	wantNoLink(t, ff, "app.Shadowed", "app.Ctx")
 }
 
 // Transparent wrappers around a callee leave it a call.
@@ -140,6 +143,9 @@ export const e = ((main!) as any)()
 export const g = new (K as any)()
 export const h = (NS.fn)!()
 export function nested() { return () => ((f))<string>() }
+export async function awaited() { return await f<string>() }
+export async function awaitedMember() { return await NS.fn<string>() }
+export async function awaitedOnly() { return (await f)<string> }
 export const passed = use((f))
 export const typed = x as typeof f
 `,
@@ -148,6 +154,7 @@ export const typed = x as typeof f
 	for source, target := range map[string]string{
 		"app.a": "lib.fn", "app.b": "lib.fn", "app.c": "lib.fn", "app.d": "lib.fn",
 		"app.e": "lib.main", "app.g": "lib.K", "app.h": "lib.fn", "app.nested": "lib.fn",
+		"app.awaited": "lib.fn", "app.awaitedMember": "lib.fn",
 	} {
 		wantLinks(t, ff, source, "calls "+target)
 	}

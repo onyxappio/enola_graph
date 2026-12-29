@@ -286,7 +286,7 @@ func tsIsTypePosition(kinds *tsutil.KindTable, up []*sitter.Node) bool {
 func tsValueUseKind(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node) tsUseKind {
 	// Parentheses, `!`, `as` and `satisfies` leave the callee what it was.
 	callee, above := n, up
-	for len(above) > 0 && tsIsTransparent(kinds, above[len(above)-1], callee) {
+	for len(above) > 0 && (tsIsTransparent(kinds, above[len(above)-1], callee) || tsIsAwaitedGeneric(kinds, above, callee)) {
 		callee, above = above[len(above)-1], above[:len(above)-1]
 	}
 	if len(above) > 0 {
@@ -317,6 +317,18 @@ func tsIsTransparent(kinds *tsutil.KindTable, wrapper, n *sitter.Node) bool {
 		return tsSameNode(wrapper.NamedChild(wrapper.NamedChildCount()-1), n)
 	}
 	return false
+}
+
+// tsIsAwaitedGeneric reports the grammar's reading of `await f<T>()`, which
+// calls the await expression. A real `(await f)<T>()` is parenthesized.
+func tsIsAwaitedGeneric(kinds *tsutil.KindTable, above []*sitter.Node, n *sitter.Node) bool {
+	if len(above) < 2 {
+		return false
+	}
+	wrapper, call := above[len(above)-1], above[len(above)-2]
+	return kindOf(kinds, wrapper) == "await_expression" && tsSameNode(wrapper.NamedChild(0), n) &&
+		kindOf(kinds, call) == "call_expression" && tsSameNode(call.ChildByFieldName("function"), wrapper) &&
+		call.ChildByFieldName("type_arguments") != nil
 }
 
 // tsModuleNames lists the names this file itself declares at its top level, per
