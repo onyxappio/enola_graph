@@ -1,8 +1,10 @@
 package tsextractor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/enola-labs/enola/internal/facts"
 )
@@ -144,10 +146,11 @@ func TestExtract_DeclarationEndLinesUncertain(t *testing.T) {
 		"src/b.ts": "export function stray() {\n} }\n",
 		"src/c.ts": "export function unclosed() {\n  return 1\n",
 	}, false)
-	checkSpans(t, spans(ff, "src/a.ts"), map[string][2]int{"src.ok": {1, 2}})
+	// The error is inside the body and the closing brace is beyond doubt.
+	checkSpans(t, spans(ff, "src/a.ts"), map[string][2]int{"src.ok": {1, 2}, "src.broken": {3, 5}})
 	for _, f := range ff {
 		switch f.Name {
-		case "src.broken", "src.stray", "src.unclosed":
+		case "src.stray", "src.unclosed":
 			if f.EndLine != 0 {
 				t.Errorf("%s: end_line = %d on unparsed source, want none", f.Name, f.EndLine)
 			}
@@ -174,5 +177,107 @@ func TestDeclarationEndLinesKeepOverlayBinding(t *testing.T) {
 	merged := mergeFSMFacts(base, []facts.Fact{overlay})
 	if len(merged) != 1 || len(merged[0].Relations) != 1 {
 		t.Fatalf("overlay binding changed: %+v", merged)
+	}
+}
+
+// A grammar limit inside a body (generic tagged templates, import types) leaves
+// the declaration's own closing brace beyond doubt.
+func TestExtract_DeclarationEndLinesRecovered(t *testing.T) {
+	src := strings.Join([]string{
+		"export function load() {",      // 1
+		"  return sql<Row[]>`select 1`", // 2
+		"}",                             // 3
+		"export async function page({",  // 4
+		"  id,",                         // 5
+		"}: Props) {",                   // 6
+		"  const rows = await tx<{ a: string }[]>`", // 7
+		"    select a",                     // 8
+		"  `",                              // 9
+		"// column zero comment",           // 10
+		"  return rows",                    // 11
+		"}",                                // 12
+		"export class Repo {",              // 13
+		"  async one() {",                  // 14
+		"    return sql<Row[]>`select 1`",  // 15
+		"  }",                              // 16
+		"}",                                // 17
+		"export const run = async () => {", // 18
+		"  return sql<Row[]>`select 1`",    // 19
+		"};",                               // 20
+		"",
+	}, "\n")
+	checkSpans(t, spans(extractAll(t, map[string]string{"src/a.ts": src}, false), "src/a.ts"), map[string][2]int{
+		"src.load":     {1, 3},
+		"src.page":     {4, 12},
+		"src.Repo":     {13, 17},
+		"src.Repo.one": {14, 16},
+		"src.run":      {18, 20},
+	})
+}
+
+// Where recovery could have taken another declaration's closing brace, or the
+// error reaches outside the body, there is no end.
+func TestExtract_DeclarationEndLinesAmbiguous(t *testing.T) {
+	cases := map[string]string{
+		"unclosed brace":            "export function a() {\n  if (x) {\n}\nfunction b() {}\n",
+		"unclosed brace, extra end": "export function a() {\n  if (x) {\n}\nfunction b() {\n  c(\n}\n}\n",
+		"unclosed template":         "export function a() {\n  const s = `x\n}\nfunction b() {\n  return `y`\n}\n",
+		"unclosed template method":  "export class K {\n  a() {\n    const s = `x\n  }\n  b() {\n    return `y`\n  }\n}\n",
+		"unclosed comment":          "export function a() {\n  x(\n  /*\n}\nexport function b() {}\n",
+		"swallowed declaration":     "export function a() {\n  f(`${\n}\nexport function b() {\n  return 1\n}\n",
+		"swallowed by open paren":   "export function a() {\n  if (x) { y(\n}\nexport function b() {\n}\n}\n",
+		"error in the signature":    "export function a(): import('x').T[] {\n  return []\n}\n",
+		"stray brace after":         "export function a() {\n  return sql<Row[]>`select 1`\n} }\n",
+		"one line":                  "export function a() { return sql<Row[]>`select 1` }\n",
+	}
+	for name, src := range cases {
+		for _, f := range extractAll(t, map[string]string{"src/a.ts": src}, false) {
+			if f.Kind == facts.KindSymbol && (f.Name == "src.a" || f.Name == "src.K.a") && f.EndLine != 0 {
+				t.Errorf("%s: %s end_line = %d, want none", name, f.Name, f.EndLine)
+			}
+		}
+	}
+}
+
+// One statement with many declarators must not rescan itself per name.
+func TestExtract_ManyDeclaratorsBounded(t *testing.T) {
+	const n = 4000
+	var b strings.Builder
+	b.WriteString("export const a0 = 0")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, ",\n  a%d = %d", i, i)
+	}
+	b.WriteString("\nexport const {")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "\n  p%d,", i)
+	}
+	b.WriteString("\n} = o\n")
+	start := time.Now()
+	got := spans(extractAll(t, map[string]string{"src/a.ts": b.String()}, false), "src/a.ts")
+	t.Logf("%d symbols in %v", len(got), time.Since(start))
+	checkSpans(t, got, map[string][2]int{
+		"src.a0":    {1, 1},
+		"src.a3999": {1, n},
+		"src.p0":    {n + 1, 2*n + 2},
+		"src.p3999": {n + 1, 2*n + 2},
+	})
+	if d := time.Since(start); d > time.Minute {
+		t.Fatalf("extraction took %v", d)
+	}
+}
+
+// Recovery reads each errored declaration once, not the file per declaration.
+func TestExtract_ManyRecoveredDeclarationsBounded(t *testing.T) {
+	const n = 2000
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "export function f%d() {\n  return sql<Row[]>`select 1`\n}\n", i)
+	}
+	start := time.Now()
+	got := spans(extractAll(t, map[string]string{"src/a.ts": b.String()}, false), "src/a.ts")
+	t.Logf("%d symbols in %v", len(got), time.Since(start))
+	checkSpans(t, got, map[string][2]int{"src.f0": {1, 3}, "src.f1999": {3*n - 2, 3 * n}})
+	if d := time.Since(start); d > time.Minute {
+		t.Fatalf("extraction took %v", d)
 	}
 }

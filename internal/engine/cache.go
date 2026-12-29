@@ -2628,7 +2628,10 @@ import (
 // v324: TypeScript/JavaScript declaration symbols carry end_line, the last line
 // of the declaration itself (1-based, inclusive); absent when the extent is not
 // certain. Fact identity is unchanged.
-const cacheVersion = "v324"
+// v325: a TypeScript/JavaScript declaration with a syntax error inside its body
+// now has end_line when the closing boundary is proven, so v324 records with an
+// empty end must not be reused.
+const cacheVersion = "v325"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //
