@@ -2641,7 +2641,8 @@ import (
 // a syntax error, or one after it on its closing line, has none.
 // v329: the end_line of a TypeScript/JavaScript class field or `export default`
 // value is its statement's: through any wrapper and a semicolon on a later line.
-const cacheVersion = "v329"
+// v330: members of a wrapped `export default` class keep their own end_line.
+const cacheVersion = "v330"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

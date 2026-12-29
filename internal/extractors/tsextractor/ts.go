@@ -1234,10 +1234,12 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					// TypeScript; anything else is an export assignment, which
 					// ends after any wrapper and semicolon.
 					if k != "function_expression" && k != "generator_function" && k != "class" {
-						end := endThroughSemicolon(c, declEndLine(c))
+						// The value's own symbol comes first; members of a class
+						// value follow it and keep their own ends.
 						for i := range result {
 							if result[i].Kind == facts.KindSymbol {
-								result[i].EndLine = end
+								result[i].EndLine = endThroughSemicolon(c, declEndLine(c))
+								break
 							}
 						}
 					}

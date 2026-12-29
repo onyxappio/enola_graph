@@ -29,7 +29,7 @@ value, include their statement's semicolon even on a later line, and the value
 also includes wrapping parentheses or `as`, as TypeScript counts them. Vue and Svelte file-level component
 symbols have none either.
 
-Measured on one large TypeScript product (144,727 TS/JS symbols, extractor v329):
+Measured on one large TypeScript product (144,727 TS/JS symbols, extractor v330):
 69 have no `end_line` (0.05%):
 
 | Form | Symbols |

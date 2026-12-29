@@ -310,3 +310,54 @@ func TestExtract_DeclarationEndLinesDetachedSemicolon(t *testing.T) {
 		}
 	}
 }
+
+// The end of an export assignment belongs to the exported value's symbol only:
+// members of a wrapped class keep their own, as TypeScript reports them.
+func TestExtract_DeclarationEndLinesWrappedDefaultMembers(t *testing.T) {
+	const body = " {\n  f() { return 1 }\n  x = 1;\n  constructor(\n    private p: number,\n  ) {\n  }\n}"
+	for _, w := range []struct {
+		open, close string
+		before      int  // lines before the class
+		after       int  // lines after the class in the statement
+		members     bool // whether the class members are extracted
+	}{
+		{"(", ")", 0, 0, true},
+		{"(\n", "\n)\n;", 1, 2, true},
+		{"(", ") as any", 0, 0, true},
+		{"", " as\nany", 0, 1, true},
+		{"", " satisfies\nany", 0, 1, true},
+		{"(", ")!\n;", 0, 1, true},
+		{"memo(\n", "\n)", 1, 1, false},
+		{"{ k: ", "\n}", 0, 1, false},
+		{"[", "\n]", 0, 1, false},
+	} {
+		for _, name := range []string{"K", ""} {
+			for _, file := range []string{"src/a.ts", "src/a.tsx"} {
+				head := "class"
+				symbol := "src.A"
+				if name != "" {
+					head += " " + name
+					if w.members {
+						symbol = "src." + name
+					}
+				}
+				src := "export default " + w.open + head + body + w.close + "\n"
+				c := 1 + w.before // the line of `class`
+				want := map[string][2]int{symbol: {1, c + 7 + w.after}}
+				if w.members {
+					want[symbol] = [2]int{c, c + 7 + w.after}
+					want[symbol+".f"] = [2]int{c + 1, c + 1}
+					want[symbol+".x"] = [2]int{c + 2, c + 2}
+					want[symbol+".constructor"] = [2]int{c + 3, c + 6}
+					want[symbol+".p"] = [2]int{c + 4, c + 4}
+				}
+				got := spans(extractAll(t, map[string]string{file: src}, false), file)
+				if len(got) != len(want) {
+					t.Errorf("%q: spans = %v, want %v", src, got, want)
+					continue
+				}
+				checkSpans(t, got, want)
+			}
+		}
+	}
+}
