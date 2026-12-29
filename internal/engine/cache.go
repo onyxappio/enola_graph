@@ -2637,7 +2637,9 @@ import (
 // v327: a TypeScript/JavaScript declaration with a syntax error has end_line only
 // when every error in it is a listed grammar gap (import types, generic tagged
 // templates, "< unique."), so v326 records must not be reused.
-const cacheVersion = "v327"
+// v328: recovery of TypeScript/JavaScript end_line is removed: a declaration with
+// a syntax error, or one after it on its closing line, has none.
+const cacheVersion = "v328"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

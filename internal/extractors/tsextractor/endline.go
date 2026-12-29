@@ -1,15 +1,12 @@
 package tsextractor
 
-import (
-	"bytes"
-
-	sitter "github.com/tree-sitter/go-tree-sitter"
-)
+import sitter "github.com/tree-sitter/go-tree-sitter"
 
 // declEndLine returns the 1-based, inclusive last line of the declaration node,
-// or 0 when the extent is not known for sure. A wrong end is worse than none, so
-// a declaration containing a syntax error, or directly followed by one on its
-// last line, has no end.
+// or 0 when the extent is not known for sure. The rule: a declaration that
+// contains a syntax error, or has one after it on its closing line, has no end.
+// Error recovery is not trusted to find a boundary, even across grammar gaps on
+// valid TypeScript.
 //
 // The node's own end position is not used: with automatic semicolon insertion
 // the grammar can attach a trailing comment to the statement before it. The end
@@ -48,126 +45,25 @@ func declEndLine(node *sitter.Node) int {
 	return line
 }
 
-// errorFollows reports a syntax error right after node on the given row. The
-// error may hang off an ancestor: `export function f() {} }` puts it beside the
-// export statement, not beside the function.
+// errorFollows reports a syntax error in anything after node that starts on the
+// given row. It may hang off an ancestor: `export function f() {} }` puts it
+// beside the export statement, not beside the function.
 func errorFollows(node *sitter.Node, row uint) bool {
-	for n := node; n != nil; n = n.Parent() {
-		sib := n.NextSibling()
-		for sib != nil && !sib.IsError() && sib.IsExtra() {
-			sib = sib.NextSibling()
+	for n := node; n.Parent() != nil; n = n.Parent() {
+		// Most files have no error at all: do not walk their siblings.
+		if !n.Parent().HasError() {
+			continue
 		}
-		if sib != nil {
-			return sib.IsError() && sib.StartPosition().Row == row
+		for sib := n.NextSibling(); sib != nil; sib = sib.NextSibling() {
+			if sib.StartPosition().Row != row {
+				return false
+			}
+			if sib.HasError() || sib.IsError() || sib.IsMissing() {
+				return true
+			}
 		}
 	}
 	return false
-}
-
-// endLines finds declaration ends in one parsed file. A declaration with a syntax
-// error gets an end only if every error in it is one of the tree-sitter grammar
-// gaps on valid TypeScript that knownGapsRepaired removes: the file is parsed once
-// more with those removed, and the declaration must then have no error at all.
-type endLines struct {
-	root     *sitter.Node
-	src      []byte
-	file     string
-	repaired *sitter.Tree
-	tried    bool
-}
-
-func (e *endLines) of(node *sitter.Node) int {
-	if node == nil || !node.HasError() {
-		return declEndLine(node)
-	}
-	if !e.tried {
-		e.tried = true
-		e.repaired = reparseKnownGaps(e.root, e.src, e.file)
-	}
-	if e.repaired == nil {
-		return 0
-	}
-	// Repairs keep every byte offset, so the declaration is found where it was.
-	start, kind := node.StartByte(), node.Kind()
-	for n := e.repaired.RootNode().DescendantForByteRange(start, start+1); n != nil; n = n.Parent() {
-		if n.StartByte() == start && n.Kind() == kind {
-			return declEndLine(n)
-		}
-	}
-	return 0
-}
-
-func (e *endLines) close() {
-	if e.repaired != nil {
-		e.repaired.Close()
-	}
-}
-
-func reparseKnownGaps(root *sitter.Node, src []byte, file string) *sitter.Tree {
-	repaired := knownGapsRepaired(root, src)
-	if bytes.Equal(repaired, src) {
-		return nil
-	}
-	parser := sitter.NewParser()
-	defer parser.Close()
-	if err := parser.SetLanguage(root.Language()); err != nil {
-		return nil
-	}
-	return parseSourceForFile(parser, repaired, file)
-}
-
-// knownGapsRepaired returns src with the closed list of grammar gaps removed,
-// byte for byte in place. Each is found by its parse node, so comments and
-// strings are never touched:
-//
-//   - `import("x")` in a type becomes a plain name;
-//   - the type arguments of a tagged template (sql<Row[]>`...`) are blanked;
-//   - in `i < unique.length` the grammar reads `unique` as the type operator and
-//     leaves `unique.` as an error: the name is changed.
-func knownGapsRepaired(root *sitter.Node, src []byte) []byte {
-	out := bytes.Clone(src)
-	var walk func(n *sitter.Node, inType bool)
-	walk = func(n *sitter.Node, inType bool) {
-		switch n.Kind() {
-		case "type_annotation", "type_alias_declaration", "type_arguments":
-			inType = true
-		case "statement_block":
-			inType = false
-		case "call_expression":
-			if fn := n.ChildByFieldName("function"); inType && fn != nil && fn.Kind() == "import" && !n.HasError() {
-				blank(out[n.StartByte():n.EndByte()])
-				out[n.StartByte()] = '_'
-				return
-			}
-		case "instantiation_expression":
-			types := n.ChildByFieldName("type_arguments")
-			rest := bytes.TrimLeft(src[n.EndByte():], " \t\r\n")
-			// The error the grammar reports for this gap sits beside n, so n's
-			// own type arguments must be clean unless they hold an import type.
-			if types != nil && len(rest) > 0 && rest[0] == '`' &&
-				(!types.HasError() || bytes.Contains(src[types.StartByte():types.EndByte()], []byte("import("))) {
-				blank(out[types.StartByte():types.EndByte()])
-				return
-			}
-		case "ERROR":
-			if parent := n.Parent(); parent != nil && parent.Kind() == "binary_expression" && string(src[n.StartByte():n.EndByte()]) == "unique." {
-				out[n.StartByte()] = '_'
-			}
-		}
-		for _, c := range allChildren(n) {
-			walk(&c, inType)
-		}
-	}
-	walk(root, false)
-	return out
-}
-
-func blank(b []byte) {
-	for i := range b {
-		if b[i] != '\n' && b[i] != '\r' {
-			b[i] = ' '
-		}
-	}
 }
 
 // allChildren lists node's children in one pass; Child(i) is linear in i.

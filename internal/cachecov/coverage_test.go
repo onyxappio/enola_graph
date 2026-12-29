@@ -33,9 +33,10 @@ import (
 // test functions that assert the behavior that version introduced. v1 is the
 // implicit baseline (no changelog line), so coverage starts at v2.
 var versionCoverage = map[int][]string{
-	327: {"TestExtract_DeclarationEndLinesRecovered", "TestExtract_DeclarationEndLinesAmbiguous", "TestGolden"},
-	326: {"TestExtract_DeclarationEndLinesAmbiguous", "TestGolden"},
-	325: {"TestExtract_DeclarationEndLinesRecovered", "TestExtract_DeclarationEndLinesAmbiguous", "TestExtract_ManyDeclaratorsBounded", "TestExtract_ManyRecoveredDeclarationsBounded", "TestGolden"},
+	328: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},
+	327: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},
+	326: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},
+	325: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},
 	324: {"TestExtract_DeclarationEndLines", "TestExtract_DeclarationEndLinesUncertain", "TestExtract_DeclarationEndLinesSFCOffset", "TestDeclarationEndLinesKeepOverlayBinding", "TestDeclarationEndLinesBodyEditDelta", "TestGolden"},
 	323: {"TestExtract_SameDirectoryImportsHaveDistinctDependencyFactIdentities", "TestExtract_ViteVersionedAndDuplicateSameFileImports", "TestExtract_FrameworkImportIdentityUnchanged", "TestSameDirectoryImportsEmitDistinctGraphStreamNodesAndResolvedEdges", "TestGolden"},
 	322: {"TestFSMInputHashesRetainModelDependenciesAfterRebind", "TestFSMCacheVersionInvalidatesV320AndV321Contributions", "TestFSMResolverUsesTypedEndpointsAndProvenFiles", "TestFSMExtractionCoverageUsesFileOwnership", "TestMergeFSMFactsKeepsTargetFileAndBindsTheExactDeclaration", "TestImportedClosedUnionProvesGroupedConverterSwitchAndUnknownExits"},

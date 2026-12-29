@@ -570,7 +570,6 @@ func appendTSDirectoryModules(allFacts []facts.Fact, dirs map[string]bool, pkgNa
 // extractCtx bundles the per-file state threaded through declaration extraction
 // so symbols can be enriched with React/Next.js semantic classification.
 type extractCtx struct {
-	ends              *endLines
 	src               []byte
 	relFile           string
 	dir               string
@@ -1016,8 +1015,6 @@ func dynamicImportSpecifier(kinds *tsutil.KindTable, n *sitter.Node, src []byte)
 
 func (e *TSExtractor) extractDeclarations(kinds *tsutil.KindTable, root *sitter.Node, ctx *extractCtx) []facts.Fact {
 	ctx.commonJS = collectCommonJSModuleBindings(kinds, root, ctx.src)
-	ctx.ends = &endLines{root: root, src: ctx.src, file: ctx.relFile}
-	defer ctx.ends.close()
 	if ctx.scopedSymbolNames == nil {
 		ctx.scopedSymbolNames = make(map[string]bool)
 	}
@@ -1295,7 +1292,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 			Name:    tsSymbolIdentity(ctx, symbolName),
 			File:    relFile,
 			Line:    int(node.StartPosition().Row) + 1,
-			EndLine: ctx.ends.of(node),
+			EndLine: declEndLine(node),
 			Props: map[string]any{
 				"symbol_kind": facts.SymbolClass,
 				"exported":    isExported,
@@ -1470,12 +1467,12 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					Name:      classIdentity + "." + mName,
 					File:      relFile,
 					Line:      int(member.StartPosition().Row) + 1,
-					EndLine:   ctx.ends.of(member),
+					EndLine:   declEndLine(member),
 					Props:     mProps,
 					Relations: mRels,
 				})
 			}
-			result = append(result, constructorParameterPropertyFacts(kinds, classBody, src, dir, symbolName, classIdentity, relFile, isExported, seenMembers, ctx.ends)...)
+			result = append(result, constructorParameterPropertyFacts(kinds, classBody, src, dir, symbolName, classIdentity, relFile, isExported, seenMembers)...)
 		}
 
 	case "expression_statement":
@@ -1562,7 +1559,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 			if declarators == 1 {
 				extent = node
 			}
-			endLine := ctx.ends.of(extent)
+			endLine := declEndLine(extent)
 			if kindOf(kinds, nameNode) != "identifier" {
 				for _, symbolName := range bindingNamesFromPattern(kinds, nameNode, src) {
 					if symbolName == "" {
@@ -1723,7 +1720,7 @@ func (e *TSExtractor) valueSymbol(kinds *tsutil.KindTable, declNode, body *sitte
 		Name:    tsSymbolIdentity(ctx, name),
 		File:    ctx.relFile,
 		Line:    int(declNode.StartPosition().Row) + 1,
-		EndLine: ctx.ends.of(declNode),
+		EndLine: declEndLine(declNode),
 		Props: map[string]any{
 			"symbol_kind": facts.SymbolVariable,
 			"exported":    exported,
@@ -2004,7 +2001,7 @@ func (e *TSExtractor) funcSymbol(kinds *tsutil.KindTable, declNode, body *sitter
 		Name:    tsSymbolIdentity(ctx, name),
 		File:    ctx.relFile,
 		Line:    int(declNode.StartPosition().Row) + 1,
-		EndLine: ctx.ends.of(declNode),
+		EndLine: declEndLine(declNode),
 		Props: map[string]any{
 			"symbol_kind": facts.SymbolFunc,
 			"exported":    exported,
@@ -2023,7 +2020,7 @@ func (e *TSExtractor) funcSymbol(kinds *tsutil.KindTable, declNode, body *sitter
 // constructorParameterPropertyFacts emits instance members created by TypeScript
 // constructor parameter properties (`constructor(private readonly max: number)`).
 // A plain parameter with no accessibility or readonly modifier is not a field.
-func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitter.Node, src []byte, dir, className, classIdentity, relFile string, classExported bool, seen map[string]bool, ends *endLines) []facts.Fact {
+func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitter.Node, src []byte, dir, className, classIdentity, relFile string, classExported bool, seen map[string]bool) []facts.Fact {
 	if classBody == nil {
 		return nil
 	}
@@ -2067,7 +2064,7 @@ func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitte
 				Name:    classIdentity + "." + name,
 				File:    relFile,
 				Line:    int(p.StartPosition().Row) + 1,
-				EndLine: ends.of(p),
+				EndLine: declEndLine(p),
 				Props: map[string]any{
 					"symbol_kind": kind,
 					"exported":    classExported && !isPrivate,
@@ -2138,7 +2135,7 @@ func (e *TSExtractor) simpleSymbol(node *sitter.Node, ctx *extractCtx, name, kin
 		Name:    tsSymbolIdentity(ctx, name),
 		File:    ctx.relFile,
 		Line:    int(node.StartPosition().Row) + 1,
-		EndLine: ctx.ends.of(node),
+		EndLine: declEndLine(node),
 		Props: map[string]any{
 			"symbol_kind": kind,
 			"exported":    exported,
