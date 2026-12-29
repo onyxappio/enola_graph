@@ -137,7 +137,7 @@ func isAwaitedRuntimeImport(tokens []parserToken, importAt int) bool {
 type parserToken struct {
 	text       string
 	start, end int
-	kind       byte // i: identifier, s: quoted string, p: punctuation, b: template boundary, u: string or regex cut off at its line end
+	kind       byte // i: identifier, s: quoted string, p: punctuation, b: template boundary
 }
 
 type typeRange struct{ first, last int }
@@ -190,9 +190,6 @@ func lexTypeScriptCode(src []byte, i int, templateExpression bool, out *[]parser
 			start := i
 			i = scanQuotedParserString(src, i)
 			*out = append(*out, parserToken{text: string(src[start:i]), start: start, end: i, kind: 's'})
-			if i-start < 2 || src[i-1] != c {
-				*out = append(*out, parserToken{start: i, end: i, kind: 'u'})
-			}
 			canStartRegex, lastWord = false, ""
 			continue
 		}
@@ -203,9 +200,6 @@ func lexTypeScriptCode(src []byte, i int, templateExpression bool, out *[]parser
 		}
 		if c == '/' && canStartRegex {
 			i = scanRegexParserLiteral(src, i)
-			if i >= len(src) || src[i] == '\n' || src[i] == '\r' {
-				*out = append(*out, parserToken{start: i, end: i, kind: 'u'})
-			}
 			canStartRegex, lastWord = false, ""
 			continue
 		}

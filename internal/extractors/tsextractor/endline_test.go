@@ -149,11 +149,10 @@ func TestExtract_DeclarationEndLinesUncertain(t *testing.T) {
 		"src/b.ts": "export function stray() {\n} }\n",
 		"src/c.ts": "export function unclosed() {\n  return 1\n",
 	}, false)
-	// The error is inside the body and the closing brace is beyond doubt.
-	checkSpans(t, spans(ff, "src/a.ts"), map[string][2]int{"src.ok": {1, 2}, "src.broken": {3, 5}})
+	checkSpans(t, spans(ff, "src/a.ts"), map[string][2]int{"src.ok": {1, 2}})
 	for _, f := range ff {
 		switch f.Name {
-		case "src.stray", "src.unclosed":
+		case "src.broken", "src.stray", "src.unclosed":
 			if f.EndLine != 0 {
 				t.Errorf("%s: end_line = %d on unparsed source, want none", f.Name, f.EndLine)
 			}
@@ -183,8 +182,7 @@ func TestDeclarationEndLinesKeepOverlayBinding(t *testing.T) {
 	}
 }
 
-// A grammar limit inside a body (generic tagged templates, import types) leaves
-// the declaration's own closing brace beyond doubt.
+// The listed grammar gaps on valid TypeScript do not cost a declaration its end.
 func TestExtract_DeclarationEndLinesRecovered(t *testing.T) {
 	src := strings.Join([]string{
 		"export function load() {",      // 1
@@ -192,36 +190,45 @@ func TestExtract_DeclarationEndLinesRecovered(t *testing.T) {
 		"}",                             // 3
 		"export async function page({",  // 4
 		"  id,",                         // 5
-		"}: Props) {",                   // 6
-		"  const rows = await tx<{ a: string }[]>`", // 7
-		"    select a",                     // 8
-		"  `",                              // 9
-		"// column zero comment",           // 10
-		"  return rows",                    // 11
-		"}",                                // 12
-		"export class Repo {",              // 13
-		"  async one() {",                  // 14
-		"    return sql<Row[]>`select 1`",  // 15
-		"  }",                              // 16
-		"}",                                // 17
-		"export const run = async () => {", // 18
-		"  return sql<Row[]>`select 1`",    // 19
-		"};",                               // 20
+		"}: { id?: import('x').Box<import('x').Id> }) {", // 6
+		"  const rows = await tx<{ a: string }[]>`",      // 7
+		"    select a",                          // 8
+		"  `",                                   // 9
+		"  return rows",                         // 10
+		"}",                                     // 11
+		"export class Repo {",                   // 12
+		"  async one() {",                       // 13
+		"    let e: import('node:fs').Dirent[]", // 14
+		"    return reserved!<{ pid: number }[]>`select 1`", // 15
+		"  }", // 16
+		"}",   // 17
+		"export const run = async () => sql<Row[]>`", // 18
+		"  select 1", // 19
+		"`;",         // 20
+		"export function loop(unique: string[]) {",       // 21
+		"  for (let i = 0; i < unique.length; i += 1) {", // 22
+		"  }", // 23
+		"}",   // 24
 		"",
 	}, "\n")
 	checkSpans(t, spans(extractAll(t, map[string]string{"src/a.ts": src}, false), "src/a.ts"), map[string][2]int{
 		"src.load":     {1, 3},
-		"src.page":     {4, 12},
-		"src.Repo":     {13, 17},
-		"src.Repo.one": {14, 16},
+		"src.page":     {4, 11},
+		"src.Repo":     {12, 17},
+		"src.Repo.one": {13, 16},
 		"src.run":      {18, 20},
+		"src.loop":     {21, 24},
 	})
 }
 
-// Where recovery could have taken another declaration's closing brace, or the
-// error reaches outside the body, there is no end.
+// Any error outside the listed gaps leaves the end empty, also beside a listed one.
 func TestExtract_DeclarationEndLinesAmbiguous(t *testing.T) {
 	cases := map[string]string{
+		"division and comment":      "export function a() {\n  return x! / 2 /* unfinished\n}\n",
+		"division after braces":     "export function a() {\n  return {} / 2 /* unfinished\n}\n",
+		"gap and unknown error":     "export function a() {\n  const = ;\n  return sql<Row[]>`select 1`\n}\n",
+		"gap text in a comment":     "export function a() {\n  /* import(' */ x = = 1 /* ') */\n  return x! / 2 /* unfinished\n}\n",
+		"gap and open comment":      "export function a() {\n  sql<Row[]>`x`\n  return x! / 2 /* unfinished\n}\n",
 		"unclosed brace":            "export function a() {\n  if (x) {\n}\nfunction b() {}\n",
 		"unclosed brace, extra end": "export function a() {\n  if (x) {\n}\nfunction b() {\n  c(\n}\n}\n",
 		"unclosed template":         "export function a() {\n  const s = `x\n}\nfunction b() {\n  return `y`\n}\n",
@@ -229,9 +236,7 @@ func TestExtract_DeclarationEndLinesAmbiguous(t *testing.T) {
 		"unclosed comment":          "export function a() {\n  x(\n  /*\n}\nexport function b() {}\n",
 		"swallowed declaration":     "export function a() {\n  f(`${\n}\nexport function b() {\n  return 1\n}\n",
 		"swallowed by open paren":   "export function a() {\n  if (x) { y(\n}\nexport function b() {\n}\n}\n",
-		"error in the signature":    "export function a(): import('x').T[] {\n  return []\n}\n",
 		"stray brace after":         "export function a() {\n  return sql<Row[]>`select 1`\n} }\n",
-		"one line":                  "export function a() { return sql<Row[]>`select 1` }\n",
 	}
 	for name, src := range unterminatedBodies {
 		cases[name] = src
@@ -303,30 +308,64 @@ var unterminatedBodies = map[string]string{
 	"unterminated regexp":   "export function a() {\n  return x = /unfinished\n}\n",
 }
 
-// A recovered end is always a line of the source that starts with the closing brace.
+// A recovered end closes a complete declaration: from its start to some point on
+// that line the text alone, gaps repaired, parses without error. An end inside an
+// open comment or string cannot pass.
 func FuzzRecoveredEndLine(f *testing.F) {
 	for _, src := range unterminatedBodies {
 		f.Add(src)
 	}
 	f.Add("export function a() {\n  return sql<Row[]>`select 1`\n}\n")
-	f.Fuzz(func(t *testing.T, src string) {
+	f.Add("export const a = () => {\n  return sql<Row[]>`select 1`;\n}\n;\n")
+	f.Add("0<0[]>``\n#")
+	f.Add("function A(){0<0[]>``}!\n0")
+	parse := func(t *testing.T, src []byte) *sitter.Tree {
 		parser := sitter.NewParser()
 		defer parser.Close()
 		if err := parser.SetLanguage(sitter.NewLanguage(typescript.LanguageTypescript())); err != nil {
 			t.Fatal(err)
 		}
-		tree := parseSourceForFile(parser, []byte(src), "a.ts")
+		return parseSourceForFile(parser, src, "a.ts")
+	}
+	complete := func(t *testing.T, text []byte) bool {
+		tree := parse(t, text)
 		defer tree.Close()
-		lines := strings.Split(src, "\n")
+		repaired := parse(t, knownGapsRepaired(tree.RootNode(), text))
+		defer repaired.Close()
+		return !repaired.RootNode().HasError()
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		tree := parse(t, []byte(src))
+		defer tree.Close()
 		root := tree.RootNode()
+		ends := &endLines{root: root, src: []byte(src), file: "a.ts"}
+		defer ends.close()
+		lines := strings.SplitAfter(src, "\n")
 		for i := range root.NamedChildCount() {
 			node := root.NamedChild(i)
-			end := declEndLine(node, []byte(src))
-			if end == 0 || !node.HasError() {
+			if inner := node.ChildByFieldName("declaration"); inner != nil {
+				node = inner
+			}
+			// Only declarations are ever given an end.
+			if !node.HasError() || !strings.HasSuffix(node.Kind(), "_declaration") {
 				continue
 			}
-			if end > len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[end-1]), "}") {
-				t.Fatalf("end_line %d of %q does not start with a closing brace", end, src)
+			end := ends.of(node)
+			if end == 0 {
+				continue
+			}
+			if end > len(lines) {
+				t.Fatalf("end_line %d past the source %q", end, src)
+			}
+			from := len(strings.Join(lines[:end-1], ""))
+			to := from + len(lines[end-1])
+			from = max(from, int(node.StartByte())+1)
+			found := false
+			for ; to >= from && !found; to-- {
+				found = complete(t, []byte(src[node.StartByte():to]))
+			}
+			if !found {
+				t.Fatalf("end_line %d of %q closes no complete declaration", end, src)
 			}
 		}
 	})

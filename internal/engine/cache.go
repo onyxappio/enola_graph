@@ -2634,7 +2634,10 @@ import (
 // v326: a recovered TypeScript/JavaScript end_line is declined when the body has
 // a string or regex cut off at its line end, or a comment delimiter next to a
 // JSX closer, so v325 records must not be reused.
-const cacheVersion = "v326"
+// v327: a TypeScript/JavaScript declaration with a syntax error has end_line only
+// when every error in it is a listed grammar gap (import types, generic tagged
+// templates, "< unique."), so v326 records must not be reused.
+const cacheVersion = "v327"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

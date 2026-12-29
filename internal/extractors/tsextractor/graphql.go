@@ -1457,7 +1457,7 @@ func graphqlResolverHandler(kinds *tsutil.KindTable, value *sitter.Node, src []b
 			Name:    name,
 			File:    relFile,
 			Line:    line,
-			EndLine: declEndLine(value, src),
+			EndLine: declEndLine(value),
 			Props: map[string]any{
 				"symbol_kind": facts.SymbolFunc,
 				"exported":    false,
