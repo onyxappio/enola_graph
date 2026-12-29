@@ -284,15 +284,20 @@ func tsIsTypePosition(kinds *tsutil.KindTable, up []*sitter.Node) bool {
 // tsValueUseKind classifies a value expression: called, named by a type, or read.
 // up holds n's ancestors, the parent last.
 func tsValueUseKind(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node) tsUseKind {
-	if len(up) > 0 {
-		p := up[len(up)-1]
+	// Parentheses, `!`, `as` and `satisfies` leave the callee what it was.
+	callee, above := n, up
+	for len(above) > 0 && tsIsTransparent(kinds, above[len(above)-1], callee) {
+		callee, above = above[len(above)-1], above[:len(above)-1]
+	}
+	if len(above) > 0 {
+		p := above[len(above)-1]
 		switch kindOf(kinds, p) {
 		case "call_expression":
-			if tsSameNode(p.ChildByFieldName("function"), n) {
+			if tsSameNode(p.ChildByFieldName("function"), callee) {
 				return tsUseCall
 			}
 		case "new_expression":
-			if tsSameNode(p.ChildByFieldName("constructor"), n) {
+			if tsSameNode(p.ChildByFieldName("constructor"), callee) {
 				return tsUseCall
 			}
 		}
@@ -301,6 +306,162 @@ func tsValueUseKind(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node) 
 		return tsUseType
 	}
 	return tsUseValue
+}
+
+// tsIsTransparent reports whether wrapper evaluates to its operand n.
+func tsIsTransparent(kinds *tsutil.KindTable, wrapper, n *sitter.Node) bool {
+	switch kindOf(kinds, wrapper) {
+	case "parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression":
+		return tsSameNode(wrapper.NamedChild(0), n)
+	case "type_assertion":
+		return tsSameNode(wrapper.NamedChild(wrapper.NamedChildCount()-1), n)
+	}
+	return false
+}
+
+// tsModuleNames lists the names this file itself declares at its top level, per
+// space. Each hides an import in its own space only. A require or dynamic
+// import declarator is an import binding, not one of them.
+func tsModuleNames(kinds *tsutil.KindTable, root *sitter.Node, src []byte) (values, types map[string]bool) {
+	values, types = map[string]bool{}, map[string]bool{}
+	var declare func(n *sitter.Node)
+	declare = func(n *sitter.Node) {
+		switch kindOf(kinds, n) {
+		case "export_statement", "ambient_declaration", "expression_statement":
+			for i := range n.NamedChildCount() {
+				declare(n.NamedChild(i))
+			}
+		case "lexical_declaration", "variable_declaration":
+			for i := range n.NamedChildCount() {
+				d := n.NamedChild(i)
+				value := d.ChildByFieldName("value")
+				if _, ok := literalRequireSpecifier(kinds, value, src); ok {
+					continue
+				}
+				if _, ok := awaitedOrRequireImportSpecifier(kinds, value, src); ok {
+					continue
+				}
+				for _, name := range tsPatternBindingNames(kinds, d, src) {
+					values[name] = true
+				}
+			}
+		case "internal_module", "module", "function_signature":
+			if id := n.ChildByFieldName("name"); id != nil {
+				values[nodeText(id, src)] = true
+				if kindOf(kinds, n) != "function_signature" {
+					types[nodeText(id, src)] = true
+				}
+			}
+		default:
+			for _, name := range tsDeclLexicalNames(kinds, n, src) {
+				values[name] = true
+			}
+			for _, name := range tsDeclTypeNames(kinds, n, src) {
+				types[name] = true
+			}
+		}
+	}
+	for i := range root.ChildCount() {
+		declare(root.Child(i))
+	}
+	return values, types
+}
+
+// tsAddOverloadSpans gives each overload signature to the implementation that
+// directly follows it, when that implementation is the only one of its name in
+// the same body. Anything else keeps its uses on the file.
+func tsAddOverloadSpans(kinds *tsutil.KindTable, root *sitter.Node, src []byte, spans *tsDeclSpans) {
+	if spans == nil {
+		return
+	}
+	byStart := map[uint][]tsDeclSpan{}
+	for _, s := range spans.all {
+		byStart[s.start] = append(byStart[s.start], s)
+	}
+	// declaration unwraps n to a signature or implementation and names it.
+	declaration := func(n *sitter.Node) (decl *sitter.Node, key string, signature bool) {
+		if kindOf(kinds, n) == "export_statement" {
+			for i := range n.NamedChildCount() {
+				switch kindOf(kinds, n.NamedChild(i)) {
+				case "function_signature", "function_declaration":
+					n = n.NamedChild(i)
+				}
+			}
+		}
+		switch kindOf(kinds, n) {
+		case "function_signature", "method_signature":
+			signature = true
+		case "function_declaration", "method_definition":
+		default:
+			return nil, "", false
+		}
+		name := n.ChildByFieldName("name")
+		if name == nil {
+			return nil, "", false
+		}
+		key = nodeText(name, src)
+		if hasChildKind(kinds, n, "static") {
+			key = "static " + key
+		}
+		return n, key, signature
+	}
+	var walk func(n *sitter.Node)
+	walk = func(n *sitter.Node) {
+		switch kindOf(kinds, n) {
+		case "program", "statement_block", "class_body":
+			implementations := map[string]int{}
+			for i := range n.NamedChildCount() {
+				if d, key, signature := declaration(n.NamedChild(i)); d != nil && !signature {
+					implementations[key]++
+				}
+			}
+			var pending []*sitter.Node
+			pendingKey := ""
+			for i := range n.NamedChildCount() {
+				child := n.NamedChild(i)
+				if kindOf(kinds, child) == "comment" {
+					continue
+				}
+				d, key, signature := declaration(child)
+				if key != pendingKey {
+					pending, pendingKey = nil, key
+				}
+				if d == nil {
+					continue
+				}
+				if signature {
+					pending = append(pending, d)
+					continue
+				}
+				if implementations[key] == 1 {
+					for _, s := range byStart[d.StartByte()] {
+						for _, p := range pending {
+							spans.all = append(spans.all, tsDeclSpan{start: p.StartByte(), end: p.EndByte(), name: s.name, line: s.line})
+						}
+					}
+				}
+				pending = nil
+			}
+		}
+		for i := range n.NamedChildCount() {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(root)
+}
+
+// tsExportIsTypeOnly reports `export type {…}` or `export {type X}` for spec.
+func tsExportIsTypeOnly(kinds *tsutil.KindTable, stmt, spec *sitter.Node, src []byte) bool {
+	for i := range stmt.ChildCount() {
+		ch := stmt.Child(i)
+		if kindOf(kinds, ch) == "export_clause" {
+			break
+		}
+		if nodeText(ch, src) == "type" {
+			return true
+		}
+	}
+	return importSpecifierIsTypeOnly(kinds, spec, src)
 }
 
 // tsLiteralModule returns the specifier of `import('x')` or `require('x')`,

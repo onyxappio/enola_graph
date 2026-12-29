@@ -1,0 +1,237 @@
+package tsextractor
+
+import "testing"
+
+// A name the barrel exports itself wins over every `export *`, whether the star
+// would supply a value or a namespace.
+func TestUsesLinks_ExplicitExportWinsOverStar(t *testing.T) {
+	files := map[string]string{
+		"lib/lib.ts":  "export function fn() { return 1 }\n",
+		"star/a.ts":   "export * as api from '../lib/lib'\nexport * as other from '../lib/lib'\nexport * as main from '../lib/lib'\n",
+		"named/b.ts":  "export const api = { fn: () => 42 }\nconst x = { fn: () => 1 }\nexport { x as other }\nexport default { fn: () => 2 }\n",
+		"bar/both.ts": "export * from '../star/a'\nexport { api, other, default as main } from '../named/b'\n",
+		"bar/ext.ts":  "export * from '../star/a'\nexport { api } from 'some-package'\n",
+		"bar/two.ts":  "export * from '../named/b'\nexport * as api from '../lib/lib'\n",
+		"bar/dflt.ts": "export * from '../named/b'\n",
+		"app/use.ts": `import { api, other, main } from '../bar/both'
+import { api as aliased } from '../bar/both'
+import { api as foreign } from '../bar/ext'
+import { api as space } from '../bar/two'
+import dflt from '../bar/dflt'
+export const useIt = api.fn()
+export const useAlias = aliased.fn()
+export const useOther = other.fn()
+export const useMain = main.fn()
+export const useForeign = foreign.fn()
+export const useSpace = space.fn()
+export const useDefault = dflt.fn()
+`,
+	}
+	ff := extractUses(t, files, "app/use.ts")
+	for source, target := range map[string]string{
+		"app.useIt": "named.api", "app.useAlias": "named.api", "app.useOther": "named.other",
+	} {
+		wantLinks(t, ff, source, "uses_value "+target)
+		wantNoLink(t, ff, source, "lib.fn")
+	}
+	wantNoLink(t, ff, "app.useMain", "lib.fn")
+	wantNoLink(t, ff, "app.useForeign", "lib.fn")
+	wantLinks(t, ff, "app.useSpace", "calls lib.fn")
+	// `export *` never passes a default on.
+	wantNoLink(t, ff, "app.useDefault", "named.default")
+}
+
+// An import and a local declaration of the same name live in different spaces.
+func TestUsesLinks_LocalBindingsPerSpace(t *testing.T) {
+	files := map[string]string{
+		"lib/a.ts": "export const X = 1\nexport interface T { a: 1 }\nexport default class D {}\nexport const Y = 2\n",
+		"app/use.tsx": `import D, { X, T, Y as Z } from '../lib/a'
+type X = string
+const T = 8
+type Z = number
+export type A = X
+export const B = T
+export type C = Z
+export const E = Z
+export type F = typeof X
+export const G: T = { a: 1 }
+export function nested() { type D = 1; const v: D = 1; return new D() }
+export function generic<X,>(x: X) { return x }
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	wantLinks(t, ff, "app.A", "uses_type app.X")
+	wantNoLink(t, ff, "app.A", "lib.X")
+	wantLinks(t, ff, "app.B", "uses_value app.T")
+	wantNoLink(t, ff, "app.B", "lib.T")
+	wantLinks(t, ff, "app.C", "uses_type app.Z")
+	wantNoLink(t, ff, "app.C", "lib.Y")
+	// The other space still reaches the import.
+	wantLinks(t, ff, "app.E", "uses_value lib.Y")
+	wantLinks(t, ff, "app.F", "uses_type lib.X")
+	wantLinks(t, ff, "app.G", "uses_type lib.T")
+	wantLinks(t, ff, "app.nested", "calls lib.D")
+	wantNoLink(t, ff, "app.generic", "lib.X")
+}
+
+// The own name of a function or class expression is bound inside it only.
+func TestUsesLinks_ExpressionOwnName(t *testing.T) {
+	files := map[string]string{
+		"lib/a.ts": "export function fn() {}\nexport function Panel() {}\nexport default function main() {}\n",
+		"app/use.tsx": `import main, { fn, Panel as View } from '../lib/a'
+export const named = function fn() { return fn }
+export const expr = class View { self(): View { return View } }
+export const byDefault = function main() { return main }
+export const gen = function* fn() { yield fn }
+export const after = () => [fn, View, main]
+export function outer() { const x = function fn() { return fn }; return fn }
+export const generic = class View<T,> { make(): T[] { return [View as any] } }
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	for _, source := range []string{"app.named", "app.expr", "app.byDefault", "app.gen", "app.generic"} {
+		if got := useLinks(ff, source); len(got) != 0 {
+			t.Errorf("%s: own name linked outward: %v", source, got)
+		}
+	}
+	wantNoLink(t, ff, "app.expr.self", "lib.Panel")
+	wantLinks(t, ff, "app.after", "uses_value lib.fn", "uses_value lib.Panel", "uses_value lib.main")
+	wantLinks(t, ff, "app.outer", "uses_value lib.fn")
+}
+
+// A qualified tag looks its root up where it is written; `<div/>` names nothing.
+func TestUsesLinks_JSXTagRoots(t *testing.T) {
+	files := map[string]string{
+		"lib/a.tsx": "export function Widget() { return null }\nexport const Menu = { Item: () => null }\nexport default function main() {}\n",
+		"app/use.tsx": `import * as NS from '../lib/a'
+import main, { Menu as M, Widget as span } from '../lib/a'
+const div = 8
+export function B2(NS: any) { return <NS.Widget /> }
+export function B3() { return <div /> }
+export function B4() { const M = local(); return <M.Item /> }
+export function B5<T,>(x: T) { { const NS = x; return <NS.Widget></NS.Widget> } }
+export function B6() { return <main><span /></main> }
+export function B7() { return <my-element /> }
+export function Ok() { return <NS.Widget /> }
+export function Ok2() { return <M.Item></M.Item> }
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	for _, source := range []string{"app.B2", "app.B3", "app.B4", "app.B5", "app.B6", "app.B7"} {
+		for _, target := range []string{"lib.Widget", "lib.Menu", "app.div", "lib.main"} {
+			wantNoLink(t, ff, source, target)
+		}
+	}
+	wantLinks(t, ff, "app.Ok", "calls lib.Widget")
+	wantLinks(t, ff, "app.Ok2", "calls lib.Menu")
+}
+
+// Transparent wrappers around a callee leave it a call.
+func TestUsesLinks_WrappedCallee(t *testing.T) {
+	files := map[string]string{
+		"lib/a.ts": "export function fn() {}\nexport class K {}\nexport default function main() {}\n",
+		"app/use.tsx": `import main, { fn as f, K } from '../lib/a'
+import * as NS from '../lib/a'
+export const a = (f)()
+export const b = f!()
+export const c = (f as () => number)()
+export const d = (f satisfies unknown)()
+export const e = ((main!) as any)()
+export const g = new (K as any)()
+export const h = (NS.fn)!()
+export function nested() { return () => ((f))<string>() }
+export const passed = use((f))
+export const typed = x as typeof f
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	for source, target := range map[string]string{
+		"app.a": "lib.fn", "app.b": "lib.fn", "app.c": "lib.fn", "app.d": "lib.fn",
+		"app.e": "lib.main", "app.g": "lib.K", "app.h": "lib.fn", "app.nested": "lib.fn",
+	} {
+		wantLinks(t, ff, source, "calls "+target)
+	}
+	wantLinks(t, ff, "app.passed", "uses_value lib.fn")
+	wantLinks(t, ff, "app.typed", "uses_type lib.fn")
+}
+
+// A re-export written as a type is a type use, per statement and per specifier.
+func TestUsesLinks_TypeOnlyReexports(t *testing.T) {
+	lib := "export type T = 1\nexport interface U {}\nexport class K {}\nexport default class D {}\n"
+	for name, tc := range map[string]struct{ consumer, want string }{
+		"statement":         {"export type { T } from '../lib/a'\n", "uses_type lib.T"},
+		"specifier":         {"export { type T } from '../lib/a'\n", "uses_type lib.T"},
+		"alias":             {"export type { U as V } from '../lib/a'\n", "uses_type lib.U"},
+		"default":           {"export type { default as X } from '../lib/a'\n", "uses_type lib.D"},
+		"local":             {"import { T } from '../lib/a'\nexport type { T }\n", "uses_type lib.T"},
+		"local specifier":   {"import { U as V } from '../lib/a'\nexport { type V }\n", "uses_type lib.U"},
+		"local type import": {"import type { K } from '../lib/a'\nexport { K }\n", "uses_type lib.K"},
+		"value":             {"export { K } from '../lib/a'\n", "uses_value lib.K"},
+		"local value":       {"import { K } from '../lib/a'\nexport { K }\n", "uses_value lib.K"},
+	} {
+		ff := extractUses(t, map[string]string{"lib/a.ts": lib, "app/index.ts": tc.consumer}, "app/index.ts")
+		got := useLinks(ff, "app/index.ts")
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s: got %v, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestUsesLinks_ExportedClassDecorators(t *testing.T) {
+	files := map[string]string{
+		"lib/a.ts": "export function dec(x?: any): any {}\nexport default function main(): any {}\n",
+		"app/use.tsx": `import main, { dec as d } from '../lib/a'
+@d
+export class Decorated {}
+@main() @d({ a: 1 })
+export abstract class Both<T,> {}
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	wantLinks(t, ff, "app.Decorated", "uses_value lib.dec")
+	wantLinks(t, ff, "app.Both", "calls lib.dec", "calls lib.main")
+	if got := useLinks(ff, "app/use.tsx"); len(got) != 0 {
+		t.Errorf("file keeps decorator links: %v", got)
+	}
+	ff = extractUses(t, map[string]string{
+		"lib/a.ts":   files["lib/a.ts"],
+		"app/dft.ts": "import { dec } from '../lib/a'\n@dec\nexport default class Main {}\n",
+	}, "app/dft.ts")
+	wantLinks(t, ff, "app.Main", "uses_value lib.dec")
+}
+
+func TestUsesLinks_OverloadSignatures(t *testing.T) {
+	files := map[string]string{
+		"lib/a.ts": "export type T = 1\nexport type U = 2\nexport default class D {}\n",
+		"app/use.tsx": `import D, { T, U as V } from '../lib/a'
+export function calc(x: T): T
+// the second form
+export function calc<G,>(x: V, g: G): D
+export function calc(x: any) { return x }
+export class C {
+  run(x: T): void
+  run(x: any) {}
+  static run(x: V): void
+  static run(x: any) {}
+}
+export function outer() {
+  function inner(x: T): void
+  function inner(x: any) {}
+}
+`,
+	}
+	ff := extractUses(t, files, "app/use.tsx")
+	wantLinks(t, ff, "app.calc", "uses_type lib.T", "uses_type lib.U", "uses_type lib.D")
+	wantLinks(t, ff, "app.C.run", "uses_type lib.T")
+	wantLinks(t, ff, "app.outer", "uses_type lib.T")
+	if got := useLinks(ff, "app/use.tsx"); len(got) != 0 {
+		t.Errorf("file keeps signature links: %v", got)
+	}
+	// No implementation right after the signature: the file keeps the link.
+	ff = extractUses(t, map[string]string{
+		"lib/a.ts": files["lib/a.ts"],
+		"app/x.ts": "import { T } from '../lib/a'\nexport declare function only(x: T): void\nexport function gap(x: T): void\nexport const between = 1\nexport function gap(x: any) {}\n",
+	}, "app/x.ts")
+	wantNoLink(t, ff, "app.gap", "lib.T")
+	wantLinks(t, ff, "app/x.ts", "uses_type lib.T")
+}
