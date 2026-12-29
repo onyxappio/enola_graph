@@ -4568,9 +4568,11 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		return dir, index, resolved, found, true
 	}
 	// useMember records `<module>.<name>` for a module expression.
-	useMember := func(at *sitter.Node, moduleDir, moduleFile, name string, k tsUseKind) {
+	// typeName says the member is written as a type's name, so a split export
+	// supplies its type. A value expression and `typeof` take the value.
+	useMember := func(at *sitter.Node, moduleDir, moduleFile, name string, k tsUseKind, typeName bool) {
 		target, file := bindNamespaceExport(moduleDir, moduleFile, name, ctx, sideNote)
-		if k == tsUseType && ctx.knownFiles[filepath.ToSlash(moduleFile)] {
+		if typeName && ctx.knownFiles[filepath.ToSlash(moduleFile)] {
 			if t, f, ok := typeTarget(moduleFile, name); ok {
 				target, file = t, f
 			}
@@ -4688,7 +4690,20 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	visit := func(n *sitter.Node) {
 		up := path[:len(path)-1]
 		kind := kindOf(kinds, n)
+		// A computed method name is evaluated outside the parameters.
+		computed := n.ChildByFieldName("name")
+		if computed != nil && kindOf(kinds, computed) != "computed_property_name" {
+			computed = nil
+		}
+		walkAfterName := func() {
+			for i := range n.ChildCount() {
+				if child := n.Child(i); !tsSameNode(child, computed) {
+					walk(child)
+				}
+			}
+		}
 		if tsIsFunctionLike(kind) {
+			walk(computed)
 			frFnNesting++
 			frPush(tsFunctionParamNames(kinds, n, src)...)
 			top := len(frShadows) - 1
@@ -4721,9 +4736,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 					}
 				}
 			}
-			for i := range n.ChildCount() {
-				walk(n.Child(i))
-			}
+			walkAfterName()
 			frPop()
 			frFnNesting--
 			return
@@ -4753,10 +4766,15 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				signatureBodies = append(signatureBodies, body)
 			}
 		}
-		if kind == "function_signature" || kind == "method_signature" || kind == "abstract_method_signature" {
+		switch kind {
+		case "function_signature", "method_signature", "abstract_method_signature",
+			"function_type", "constructor_type", "call_signature", "construct_signature":
 			// Its parameters hide outer names in `typeof` within the signature.
+			walk(computed)
 			frPush(tsFunctionParamNames(kinds, n, src)...)
-			defer frPop()
+			walkAfterName()
+			frPop()
+			return
 		}
 		if kind == "catch_clause" {
 			frPush(tsPatternBindingNames(kinds, n, src)...)
@@ -4827,7 +4845,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			if value != nil && pattern != nil && kindOf(kinds, value) == "identifier" && kindOf(kinds, pattern) == "object_pattern" {
 				if dir, file, ok := frNamespace(nodeText(value, src)); ok {
 					for _, b := range objectPatternImportBindings(kinds, pattern, src) {
-						useMember(n, dir, file, b.export, tsUseValue)
+						useMember(n, dir, file, b.export, tsUseValue, false)
 						if len(uses) > 0 {
 							uses[len(uses)-1].only = b.local
 						}
@@ -4851,7 +4869,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			}
 			if tsSameNode(root, module) {
 				if dir, file, ok := frNamespace(nodeText(module, src)); ok {
-					useMember(n, dir, file, nodeText(name, src), tsUseType)
+					useMember(n, dir, file, nodeText(name, src), tsUseType, true)
 					return
 				}
 			}
@@ -4896,7 +4914,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			if obj != nil && kindOf(kinds, obj) == "identifier" {
 				name := nodeText(obj, src)
 				if dir, file, ok := frNamespace(name); ok && named {
-					useMember(n, dir, file, nodeText(prop, src), tsValueUseKind(kinds, n, up))
+					useMember(n, dir, file, nodeText(prop, src), tsValueUseKind(kinds, n, up), false)
 					return
 				}
 				if t, file, ok, shadowed := frLookup(name); ok {
@@ -4912,7 +4930,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				// `import('./x').T`, `(await import('./x')).y`, `require('./x').y`
 				if nodeText(prop, src) != "then" {
 					if dir, index, resolved, found, ok := literalModule(spec); ok {
-						useMember(n, dir, namespaceFileProvenance(index, resolved, found), nodeText(prop, src), tsValueUseKind(kinds, n, up))
+						// The grammar reads the type `import('x').T` as a member expression.
+						k := tsValueUseKind(kinds, n, up)
+						useMember(n, dir, namespaceFileProvenance(index, resolved, found), nodeText(prop, src), k, k == tsUseType && !tsInTypeQuery(kinds, up))
 					}
 				}
 			}
@@ -4943,7 +4963,7 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 					obj, prop := nameNode.ChildByFieldName("object"), nameNode.ChildByFieldName("property")
 					if dir, file, ok := frNamespace(nodeText(root, src)); ok {
 						if prop != nil && tsSameNode(obj, root) {
-							useMember(n, dir, file, nodeText(prop, src), tsUseCall)
+							useMember(n, dir, file, nodeText(prop, src), tsUseCall, false)
 						}
 					} else if t, file, ok, shadowed := frLookup(nodeText(root, src)); ok && !shadowed {
 						add(n, t, file, tsUseCall)

@@ -1,6 +1,10 @@
 package tsextractor
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/enola-labs/enola/internal/facts"
+)
 
 // A name the barrel exports itself wins over every `export *`, whether the star
 // would supply a value or a namespace.
@@ -353,5 +357,80 @@ export type F = U
 	got := useLinks(extractUses(t, files, "app/reT.ts"), "app/reT.ts")
 	if len(got) != 1 || got[0] != "uses_type lib.T" {
 		t.Errorf("type re-export: %v", got)
+	}
+}
+
+// `typeof` asks for the value of a split export, through a namespace or an
+// import type, as bare `typeof T` does. A type name asks for the type.
+func TestUsesLinks_TypeQueryOfSplitExport(t *testing.T) {
+	files := map[string]string{
+		"lib/lib.ts": "export interface T { a: 1 }\n",
+		"out/out.ts": "import type { T } from '../lib/lib'\nconst T = 8\nexport { T }\n",
+		"app/use.ts": `import * as NS from '../out/out'
+export type A = NS.T
+export type B = typeof NS.T
+export let c: typeof NS.T
+export type D = keyof typeof NS.T
+export type E = typeof NS.T[]
+export type F = typeof import('../out/out').T
+export type G = import('../out/out').T
+`,
+	}
+	ff := extractUses(t, files, "app/use.ts")
+	for _, source := range []string{"app.A", "app.G"} {
+		wantLinks(t, ff, source, "uses_type lib.T")
+		wantNoLink(t, ff, source, "out.T")
+	}
+	for _, source := range []string{"app.B", "app.c", "app.D", "app.E", "app.F"} {
+		wantLinks(t, ff, source, "uses_type out.T")
+		wantNoLink(t, ff, source, "lib.T")
+	}
+}
+
+// A computed method name is evaluated outside the method's parameters.
+func TestUsesLinks_ComputedNameOutsideParameters(t *testing.T) {
+	files := map[string]string{
+		"lib/keys.ts": "export const key = 'method' as const\n",
+		"app/use.ts":  "import { key } from '../lib/keys'\n",
+	}
+	for name, body := range map[string]string{
+		"A": "export abstract class A { abstract [key](key: string): string }\n",
+		"I": "export interface I { [key](key: string): string }\n",
+		"C": "export class C { [key](key: string) { return key } }\n",
+		"O": "export const O = { [key](key: string) { return key } }\n",
+	} {
+		files["app/use.ts"] = "import { key } from '../lib/keys'\n" + body
+		ff := extractUses(t, files, "app/use.ts")
+		// An interface body is a type position to the graph.
+		want := facts.RelUsesValue
+		if name == "I" {
+			want = facts.RelUsesType
+		}
+		found := false
+		for _, f := range ff {
+			for _, r := range f.Relations {
+				found = found || r.Kind == want && r.Target == "lib.key"
+			}
+		}
+		if !found {
+			t.Errorf("%s: the computed name lost its link", name)
+		}
+	}
+}
+
+// Function types and call signatures name their parameters too.
+func TestUsesLinks_FunctionTypeParameters(t *testing.T) {
+	ff := extractUses(t, map[string]string{
+		"lib/a.ts": "export function fn() {}\nexport type T = 1\n",
+		"app/use.ts": `import { fn, T } from '../lib/a'
+export type F = (fn: T) => typeof fn
+export type N = new (fn: T) => typeof fn
+export interface Call { (fn: T): typeof fn }
+export interface Make { new (fn: T): typeof fn }
+`,
+	}, "app/use.ts")
+	for _, source := range []string{"app.F", "app.N", "app.Call", "app.Make"} {
+		wantLinks(t, ff, source, "uses_type lib.T")
+		wantNoLink(t, ff, source, "lib.fn")
 	}
 }

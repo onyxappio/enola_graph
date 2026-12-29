@@ -281,6 +281,20 @@ func tsIsTypePosition(kinds *tsutil.KindTable, up []*sitter.Node) bool {
 	return false
 }
 
+// tsInTypeQuery reports whether the node below up is the operand of `typeof`.
+func tsInTypeQuery(kinds *tsutil.KindTable, up []*sitter.Node) bool {
+	for i := len(up) - 1; i >= 0; i-- {
+		switch kindOf(kinds, up[i]) {
+		case "type_query":
+			return true
+		case "member_expression", "instantiation_expression", "subscript_expression":
+			continue
+		}
+		return false
+	}
+	return false
+}
+
 // tsValueUseKind classifies a value expression: called, named by a type, or read.
 // up holds n's ancestors, the parent last.
 func tsValueUseKind(kinds *tsutil.KindTable, n *sitter.Node, up []*sitter.Node) tsUseKind {
