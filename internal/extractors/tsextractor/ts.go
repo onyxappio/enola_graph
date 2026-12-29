@@ -4691,9 +4691,13 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		up := path[:len(path)-1]
 		kind := kindOf(kinds, n)
 		// A computed method name is evaluated outside the parameters.
-		computed := n.ChildByFieldName("name")
-		if computed != nil && kindOf(kinds, computed) != "computed_property_name" {
-			computed = nil
+		// Only methods can have one, so only they pay for the lookup.
+		var computed *sitter.Node
+		switch kind {
+		case "method_definition", "method_signature", "abstract_method_signature":
+			if name := n.ChildByFieldName("name"); name != nil && kindOf(kinds, name) == "computed_property_name" {
+				computed = name
+			}
 		}
 		walkAfterName := func() {
 			for i := range n.ChildCount() {
