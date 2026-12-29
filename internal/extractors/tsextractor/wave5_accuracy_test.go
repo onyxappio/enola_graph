@@ -123,7 +123,7 @@ export function createInitialMobileAppSnapshot() {
 		}
 	}
 	for _, r := range caller.Relations {
-		if r.Kind == facts.RelCalls && strings.HasSuffix(r.Target, "protectStateFrom") && r.TargetFile != "apps/mobile/src/state/mobileAppMachine.updates.ts" {
+		if facts.IsReferenceRelation(r.Kind) && strings.HasSuffix(r.Target, "protectStateFrom") && r.TargetFile != "apps/mobile/src/state/mobileAppMachine.updates.ts" {
 			t.Fatalf("target_file=%q relations=%+v", r.TargetFile, caller.Relations)
 		}
 	}
@@ -171,7 +171,7 @@ export function boot() { return useStep() }
 		t.Fatalf("want leaf name packages/shared/src/Stepper.useStep, got %+v", boot.Relations)
 	}
 	for _, r := range boot.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "packages/shared/src/Stepper.useStep" && r.TargetFile != "packages/shared/src/Stepper/useStep.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "packages/shared/src/Stepper.useStep" && r.TargetFile != "packages/shared/src/Stepper/useStep.ts" {
 			t.Fatalf("target_file=%q", r.TargetFile)
 		}
 	}
@@ -359,7 +359,7 @@ function handleNextClick() {}
 		}
 		found := false
 		for _, r := range comp.Relations {
-			if r.Kind == facts.RelCalls && strings.HasSuffix(r.Target, "handleNextClick") {
+			if facts.IsReferenceRelation(r.Kind) && strings.HasSuffix(r.Target, "handleNextClick") {
 				found = true
 				if r.TargetFile != file {
 					t.Fatalf("%s call target_file=%q want own file relations=%+v", file, r.TargetFile, comp.Relations)

@@ -989,7 +989,7 @@ func resolveNuxtAutoComposableCalls(all []facts.Fact, nuxtPkgs, extraDirs []stri
 			// to reconsider that unresolved same-file candidate, while preserving
 			// imported or other-file targets. Existing local symbols are excluded by
 			// exists above.
-			if r.Kind != facts.RelCalls || exists[r.Target] || (r.TargetFile != "" && r.TargetFile != all[i].File) {
+			if !facts.IsReferenceRelation(r.Kind) || exists[r.Target] || (r.TargetFile != "" && r.TargetFile != all[i].File) {
 				continue
 			}
 			short := r.Target[strings.LastIndexByte(r.Target, '.')+1:]

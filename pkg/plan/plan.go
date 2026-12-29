@@ -19,7 +19,7 @@ const TargetPath = "path"
 
 const TargetSymbol = "symbol"
 
-var blastVias = []string{facts.RelCalls, facts.RelDependsOn, facts.RelImplements, facts.RelImports}
+var blastVias = []string{facts.RelCalls, facts.RelUsesType, facts.RelUsesValue, facts.RelDependsOn, facts.RelImplements, facts.RelImports}
 
 var memberKinds = []string{facts.KindModule, facts.KindSymbol, facts.KindRoute, facts.KindStorage}
 

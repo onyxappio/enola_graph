@@ -34,6 +34,7 @@ import (
 // implicit baseline (no changelog line), so coverage starts at v2.
 var versionCoverage = map[int][]string{
 	330: {"TestExtract_DeclarationEndLinesWrappedDefaultMembers", "TestGolden"},
+	331: {"TestUsesLinksDeltaEqualsCold", "TestGolden"},
 	329: {"TestExtract_DeclarationEndLinesDetachedSemicolon", "TestGolden"},
 	328: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},
 	327: {"TestExtract_DeclarationEndLinesNoneOnSyntaxError", "TestGolden"},

@@ -176,7 +176,7 @@ func TestExtract_PackageJSONExportsSubpathAndExistingTypes(t *testing.T) {
 	}
 	var found bool
 	for _, f := range ff {
-		if hasRelation(f, facts.RelCalls, "packages/shared-lands-types/src.GenderEnum") {
+		if f.HasReference("packages/shared-lands-types/src.GenderEnum") {
 			found = true
 		}
 	}

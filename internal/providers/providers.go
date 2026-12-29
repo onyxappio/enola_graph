@@ -178,6 +178,8 @@ var allowedRelationKinds = map[string]bool{
 	facts.RelImplements:   true,
 	facts.RelDependsOn:    true,
 	facts.RelInstantiates: true,
+	facts.RelUsesType:     true,
+	facts.RelUsesValue:    true,
 	facts.RelInjects:      true,
 	facts.RelHasMethod:    true,
 	facts.RelHandledBy:    true,

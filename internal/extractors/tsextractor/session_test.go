@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	"github.com/enola-labs/enola/internal/facts"
 )
 
 func TestExtractSession_ResultDoesNotMutateCachedRecords(t *testing.T) {
@@ -210,17 +208,12 @@ func TestExtractSession_DefaultSelectionSwapWithUnchangedExportSetEqualsCold(t *
 	}
 	assertSelected := func(result *SessionResult, want string) {
 		t.Helper()
-		for _, fact := range result.Facts {
-			if fact.Kind != facts.KindFileRef || fact.File != "src/use.ts" {
-				continue
-			}
-			for _, rel := range fact.Relations {
-				if rel.Kind == facts.RelCalls && rel.TargetFile == "src/value.ts" {
-					if rel.Target != "src."+want {
-						t.Fatalf("default import resolved to %s, want src.%s", rel.Target, want)
-					}
-					return
+		for _, rel := range fileReferences(result.Facts, "src/use.ts").Relations {
+			if rel.TargetFile == "src/value.ts" {
+				if rel.Target != "src."+want {
+					t.Fatalf("default import resolved to %s, want src.%s", rel.Target, want)
 				}
+				return
 			}
 		}
 		t.Fatalf("no resolved default import to src.%s in %+v", want, result.Facts)

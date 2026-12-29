@@ -132,7 +132,7 @@ func (o Orphan) UsageTracked() bool { return o.Confidence != confLow }
 // usage edge (as opposed to the structural "declares" or module-level "imports").
 func isUsageKind(kind string) bool {
 	switch kind {
-	case facts.RelCalls, facts.RelImplements, facts.RelInstantiates, facts.RelInjects:
+	case facts.RelCalls, facts.RelUsesType, facts.RelUsesValue, facts.RelImplements, facts.RelInstantiates, facts.RelInjects:
 		return true
 	}
 	return false
@@ -1050,7 +1050,7 @@ func collect(store *facts.Store) ([]symInput, refIndex) {
 	// this introduces no self-reference.
 	for _, f := range store.ByKind(facts.KindTestRef) {
 		for _, r := range f.Relations {
-			if r.Kind != facts.RelCalls {
+			if !facts.IsReferenceRelation(r.Kind) {
 				continue
 			}
 			addRef(refSources, r.Target, f.Name)
@@ -1074,7 +1074,7 @@ func collect(store *facts.Store) ([]symInput, refIndex) {
 	// source file path (never equal to a symbol name), so no self-reference arises.
 	for _, f := range store.ByKind(facts.KindFileRef) {
 		for _, r := range f.Relations {
-			if r.Kind != facts.RelCalls {
+			if !facts.IsReferenceRelation(r.Kind) {
 				continue
 			}
 			addRef(refSources, r.Target, f.Name)

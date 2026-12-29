@@ -963,7 +963,7 @@ func emberEnrich(kinds *tsutil.KindTable, result []facts.Fact, root *sitter.Node
 	}
 	attachCalls := func(f *facts.Fact, targets []string) {
 		for _, t := range targets {
-			if t != f.Name && !f.HasRelation(facts.RelCalls, t) {
+			if t != f.Name && !f.HasReference(t) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 			}
 		}

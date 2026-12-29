@@ -77,7 +77,7 @@ export function useWidget() { return 1 }
 	}
 	found := false
 	for _, r := range consumer.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.Age" && r.TargetFile == "src/Age.vue" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.Age" && r.TargetFile == "src/Age.vue" {
 			found = true
 		}
 	}
@@ -118,7 +118,7 @@ export function localShadow() { const emit = () => {}; emit() }
 	}
 	found := false
 	for _, r := range handle.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.nextDelayed" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.nextDelayed" {
 			found = true
 			if r.TargetFile != "src/Quiz.ts" {
 				t.Fatalf("destructured call TargetFile=%q want owner file: %+v", r.TargetFile, handle.Relations)
@@ -136,7 +136,7 @@ export function localShadow() { const emit = () => {}; emit() }
 	}
 	found = false
 	for _, r := range quizEmit.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.emit" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.emit" {
 			found = true
 			if r.TargetFile != "src/Quiz.ts" {
 				t.Fatalf("plain const call TargetFile=%q", r.TargetFile)
@@ -153,7 +153,7 @@ export function localShadow() { const emit = () => {}; emit() }
 		}
 	}
 	for _, r := range param.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.nextDelayed" && r.TargetFile == "src/shadow.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.nextDelayed" && r.TargetFile == "src/shadow.ts" {
 			t.Fatalf("parameter shadow bound file-scope: %+v", param.Relations)
 		}
 	}
@@ -172,15 +172,10 @@ export function Node() { return <HexBase /> }
 		"src/HexOther.tsx": `export function HexBase() { return null }`,
 		"src/native.tsx":   `export function div() { return <div /> }`,
 	}, false)
-	var refs []facts.Relation
-	for _, f := range ff {
-		if f.Kind == facts.KindFileRef && f.File == "src/LoaderScreen.tsx" {
-			refs = f.Relations
-		}
-	}
+	refs := fileReferences(ff, "src/LoaderScreen.tsx").Relations
 	resolved, ambiguous := 0, 0
 	for _, r := range refs {
-		if r.Kind != facts.RelCalls || r.Target != "src.LoaderLogo" {
+		if !facts.IsReferenceRelation(r.Kind) || r.Target != "src.LoaderLogo" {
 			continue
 		}
 		if r.TargetFile == "src/LoaderLogo.tsx" {
@@ -202,7 +197,7 @@ export function Node() { return <HexBase /> }
 	screen, _ := findFact(ff, "src.LoaderScreen")
 	ok := false
 	for _, r := range screen.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.LoaderLogo" && r.TargetFile == "src/LoaderLogo.tsx" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.LoaderLogo" && r.TargetFile == "src/LoaderLogo.tsx" {
 			ok = true
 		}
 	}
@@ -212,7 +207,7 @@ export function Node() { return <HexBase /> }
 	node, _ := findFact(ff, "src.Node")
 	ok = false
 	for _, r := range node.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.HexBase" && r.TargetFile == "src/Hex.tsx" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.HexBase" && r.TargetFile == "src/Hex.tsx" {
 			ok = true
 		}
 	}
@@ -221,7 +216,7 @@ export function Node() { return <HexBase /> }
 	}
 	native, _ := findFact(ff, "src.div")
 	for _, r := range native.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.div" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.div" {
 			t.Fatalf("intrinsic tag emitted a call: %+v", native.Relations)
 		}
 	}
@@ -278,10 +273,10 @@ export function unawaited() {
 		}
 		found := false
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && r.Target == "src/deps.work" && r.TargetFile == file {
+			if facts.IsReferenceRelation(r.Kind) && r.Target == "src/deps.work" && r.TargetFile == file {
 				found = true
 			}
-			if r.Kind == facts.RelCalls && r.TargetFile != "" && r.TargetFile != file && (r.TargetFile == "src/deps/a.ts" || r.TargetFile == "src/deps/b.ts") {
+			if facts.IsReferenceRelation(r.Kind) && r.TargetFile != "" && r.TargetFile != file && (r.TargetFile == "src/deps/a.ts" || r.TargetFile == "src/deps/b.ts") {
 				t.Fatalf("%s bound the other module: %+v", name, f.Relations)
 			}
 		}
@@ -292,7 +287,7 @@ export function unawaited() {
 	for _, name := range []string{"src.parameter", "src.localShadow", "src.outsider", "src.nonliteral", "src.unawaited"} {
 		f, _ := findFact(ff, name)
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && (r.TargetFile == "src/deps/a.ts" || r.TargetFile == "src/deps/b.ts") {
+			if facts.IsReferenceRelation(r.Kind) && (r.TargetFile == "src/deps/a.ts" || r.TargetFile == "src/deps/b.ts") {
 				t.Fatalf("%s leaked a dynamic import binding: %+v", name, f.Relations)
 			}
 		}
@@ -302,7 +297,7 @@ export function unawaited() {
 		t.Fatal("missing src.nestedPattern")
 	}
 	for _, r := range nestedFact.Relations {
-		if r.Kind != facts.RelCalls {
+		if !facts.IsReferenceRelation(r.Kind) {
 			continue
 		}
 		if r.Target == "src/deps.nested" || strings.HasSuffix(r.Target, ".nested") {
@@ -365,7 +360,7 @@ export function useGhost(s: Ghost) { return s }
 			continue
 		}
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && r.Target == "src.TsLibGeneratorSchema" {
+			if facts.IsReferenceRelation(r.Kind) && r.Target == "src.TsLibGeneratorSchema" {
 				found = true
 				if r.TargetFile != "src/schema.d.ts" {
 					t.Fatalf("declaration fallback TargetFile=%q on %s %s rels=%+v", r.TargetFile, f.Kind, f.Name, f.Relations)
@@ -382,10 +377,10 @@ export function useGhost(s: Ghost) { return s }
 			continue
 		}
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && r.Target == "src.Dual" && r.TargetFile == "src/dual.ts" {
+			if facts.IsReferenceRelation(r.Kind) && r.Target == "src.Dual" && r.TargetFile == "src/dual.ts" {
 				ok = true
 			}
-			if r.Kind == facts.RelCalls && r.TargetFile == "src/dual.d.ts" {
+			if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "src/dual.d.ts" {
 				t.Fatalf("implementation must win over .d.ts: %+v", f.Relations)
 			}
 		}
@@ -408,7 +403,7 @@ export function useGhost(s: Ghost) { return s }
 			continue
 		}
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && r.TargetFile == "src/ghost.d.ts" {
+			if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "src/ghost.d.ts" {
 				t.Fatalf("missing module invented a declaration: %+v", f.Relations)
 			}
 		}

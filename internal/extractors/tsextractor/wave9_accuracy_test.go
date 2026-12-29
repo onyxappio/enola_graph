@@ -8,12 +8,7 @@ import (
 )
 
 func fileRefFact(ff []facts.Fact, file string) facts.Fact {
-	for _, f := range ff {
-		if f.Kind == facts.KindFileRef && f.File == file {
-			return f
-		}
-	}
-	return facts.Fact{}
+	return fileReferences(ff, file)
 }
 
 func hasCallToFile(f facts.Fact, target, file string) bool {
@@ -22,7 +17,7 @@ func hasCallToFile(f facts.Fact, target, file string) bool {
 
 func hasRelationToFile(f facts.Fact, kind, target, file string) bool {
 	for _, r := range f.Relations {
-		if r.Kind == kind && r.Target == target && r.TargetFile == file {
+		if (r.Kind == kind || (kind == facts.RelCalls && facts.IsReferenceRelation(r.Kind))) && r.Target == target && r.TargetFile == file {
 			return true
 		}
 	}
@@ -30,7 +25,7 @@ func hasRelationToFile(f facts.Fact, kind, target, file string) bool {
 }
 
 func hasCallTarget(f facts.Fact, target string) bool {
-	return hasRelation(f, facts.RelCalls, target)
+	return f.HasReference(target)
 }
 
 func TestExtract_Wave9ReexportFileRefProvenance(t *testing.T) {
@@ -75,7 +70,7 @@ export function use(d: typeof Decision) { return isAccepted() && resolveProtectT
 	if hasCallTarget(idx, "pkg.resolveProtectTodoListBackground") && hasCallToFile(idx, "pkg.resolveProtectTodoListBackground", "pkg/risk.ts") {
 		// alias name as target is wrong when that name is a different function
 		for _, r := range idx.Relations {
-			if r.Kind == facts.RelCalls && r.Target == "pkg.resolveProtectTodoListBackground" {
+			if facts.IsReferenceRelation(r.Kind) && r.Target == "pkg.resolveProtectTodoListBackground" {
 				t.Fatalf("aliased reexport used public alias as target: %+v", r)
 			}
 		}
@@ -93,7 +88,7 @@ export function use(d: typeof Decision) { return isAccepted() && resolveProtectT
 		t.Fatalf("chained TRACKING_ROUTE missing: %+v", idx.Relations)
 	}
 	for _, r := range idx.Relations {
-		if r.Kind != facts.RelCalls {
+		if !facts.IsReferenceRelation(r.Kind) {
 			continue
 		}
 		if strings.Contains(r.Target, "missing") && r.TargetFile == "pkg/runtimePrimitives.ts" {
@@ -651,7 +646,7 @@ export function keepLocal() {
 	}
 	goneOK := false
 	for _, r := range appFR.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.gone" && r.TargetFile != "" && r.TargetFile != "src/sib.ts" && r.TargetFile != "src/local.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.gone" && r.TargetFile != "" && r.TargetFile != "src/sib.ts" && r.TargetFile != "src/local.ts" {
 			goneOK = true
 		}
 	}

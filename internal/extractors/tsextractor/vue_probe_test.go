@@ -53,7 +53,7 @@ func TestVueCorpusProbe(t *testing.T) {
 			routes++
 		}
 		for _, relation := range f.Relations {
-			if relation.Kind == facts.RelCalls && strings.Contains(filepath.ToSlash(relation.Target), "composables.") {
+			if facts.IsReferenceRelation(relation.Kind) && strings.Contains(filepath.ToSlash(relation.Target), "composables.") {
 				composableCalls++
 			}
 		}
@@ -68,7 +68,7 @@ func TestVueCorpusProbe(t *testing.T) {
 			contractComponents++
 		}
 		for _, relation := range f.Relations {
-			if relation.Kind == facts.RelCalls {
+			if facts.IsReferenceRelation(relation.Kind) {
 				componentCalls++
 			}
 		}

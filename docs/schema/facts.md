@@ -318,11 +318,22 @@ adding them to coupling metrics.
 
 ## Relation kinds
 
+TypeScript and JavaScript reference links start at the innermost declaration
+(function, class, type, constant, member) that names the target. The file
+reference fact is their source only for module-level code, so a file does not
+link a target that only its declarations use. A member is linked only when its
+name is written and its owner is known from the source (`ns.x`, `this.x`,
+`Class.x`); members of inferred types are not guessed. Consumers asking whether
+a symbol is used must accept `calls`, `uses_type` and `uses_value`. The two
+`uses_*` kinds do not count toward coupling fan-in or fan-out.
+
 | Kind | Meaning |
 |---|---|
 | `declares` | Source is declared in target. A symbol, route, or storage fact points to its containing `module`; no inverse module-to-child relation is emitted |
 | `imports` | Source imports/depends on target (module or package) |
-| `calls` | Source calls target |
+| `calls` | Source calls target (a call, `new`, or a JSX render) |
+| `uses_type` | Source names target in a type position: an annotation, a generic argument, `extends` of an interface, `implements`-like forms, `typeof`, `import('x').T`. A reference, not a call |
+| `uses_value` | Source reads or passes target as a value without calling it: a constant, a function handed over, a shorthand property, a base class, a member written by name. A reference, not a call |
 | `implements` | Source implements/extends target (an interface, a base class) |
 | `depends_on` | Source depends on target — used for cross-repo service edges (multi-repo mode) |
 | `instantiates` | Source constructs an instance of target via a constructor call |

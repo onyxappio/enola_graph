@@ -2642,7 +2642,10 @@ import (
 // v329: the end_line of a TypeScript/JavaScript class field or `export default`
 // value is its statement's: through any wrapper and a semicolon on a later line.
 // v330: members of a wrapped `export default` class keep their own end_line.
-const cacheVersion = "v330"
+// v331: TypeScript/JavaScript references start at the declaration that names the
+// target, as calls, uses_type or uses_value; the file reference fact keeps only
+// module-level code. v330 records must not be reused.
+const cacheVersion = "v331"
 
 // ExtractorVersion is cacheVersion, named for callers outside this package.
 //

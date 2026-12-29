@@ -467,7 +467,7 @@ func writeFactLines(sb *strings.Builder, heading string, ff []facts.Fact) {
 // the mechanical symbol→module link every new symbol brings with it, so it dominates the
 // count on any change that adds code while saying nothing about what got coupled to what.
 var edgeRank = map[string]int{
-	"imports": 0, "depends_on": 1, "calls": 2, "implements": 3,
+	"imports": 0, "depends_on": 1, "calls": 2, "uses_value": 2, "uses_type": 2, "implements": 3,
 	"instantiates": 4, "injects": 5, "has_method": 6,
 	"declares": rankDeclares,
 }

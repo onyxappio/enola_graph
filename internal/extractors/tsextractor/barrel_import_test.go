@@ -68,7 +68,7 @@ export function dump() { return round(1, 0); }
 		}
 	}
 	for _, r := range toMoney.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "lib.round" && r.TargetFile != "lib/costModel.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "lib.round" && r.TargetFile != "lib/costModel.ts" {
 			t.Fatalf("local call target_file=%q relations=%+v", r.TargetFile, toMoney.Relations)
 		}
 	}
@@ -87,7 +87,7 @@ func TestExtract_ImportAliasSameDirectoryCallHasTargetFile(t *testing.T) {
 	}
 	found := false
 	for _, r := range caller.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.round" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.round" {
 			found = true
 			if r.TargetFile != "src/b.ts" {
 				t.Fatalf("imported call target_file=%q want src/b.ts relations=%+v", r.TargetFile, caller.Relations)
@@ -113,7 +113,7 @@ func TestExtract_NamedReexportBridgeCallHasLeafTargetFile(t *testing.T) {
 	}
 	found := false
 	for _, r := range caller.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.round" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.round" {
 			found = true
 			if r.TargetFile != "src/b.ts" {
 				t.Fatalf("named reexport target_file=%q want src/b.ts relations=%+v", r.TargetFile, caller.Relations)
@@ -140,7 +140,7 @@ func TestExtract_NamedReexportMissingKeepsImportFile(t *testing.T) {
 	}
 	found := false
 	for _, r := range caller.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.round" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.round" {
 			found = true
 			if r.TargetFile != "src/bridge.ts" {
 				t.Fatalf("failed follow must keep import file, got target_file=%q relations=%+v", r.TargetFile, caller.Relations)
@@ -166,7 +166,7 @@ func TestExtract_NamedReexportCollisionLeavesNoTargetFile(t *testing.T) {
 		}
 	}
 	for _, r := range caller.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.round" && r.TargetFile != "" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.round" && r.TargetFile != "" {
 			t.Fatalf("colliding star reexports must not pin target_file=%q relations=%+v", r.TargetFile, caller.Relations)
 		}
 	}

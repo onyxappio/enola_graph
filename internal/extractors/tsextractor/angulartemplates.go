@@ -532,7 +532,7 @@ func attachAngularTemplates(all []facts.Fact, templates map[string]*angularTempl
 func angularTemplateEdges(f *facts.Fact, t *angularTemplate, idx *angularSelectorIndex, own map[string]bool) angularCounts {
 	var counts angularCounts
 	add := func(target string) {
-		if target == "" || target == f.Name || f.HasRelation(facts.RelCalls, target) {
+		if target == "" || target == f.Name || f.HasReference(target) {
 			return
 		}
 		counts.resolved++

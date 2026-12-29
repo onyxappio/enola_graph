@@ -1242,7 +1242,7 @@ func (e *TSExtractor) extractVueSFC(kinds *tsutil.KindTable, rawSrc []byte, relF
 				continue
 			}
 			for _, ref := range templateTargets {
-				if ref.target == factName || result[i].HasRelation(facts.RelCalls, ref.target) {
+				if ref.target == factName || result[i].HasReference(ref.target) {
 					continue
 				}
 				result[i].Relations = append(result[i].Relations, facts.Relation{Kind: facts.RelCalls, Target: ref.target, TargetFile: ref.file})
@@ -1318,6 +1318,7 @@ func (e *TSExtractor) extractVueScriptBlock(kinds *tsutil.KindTable, block *vueS
 	ctx.aliases = aliases
 	ctx.exportCache = exportCache
 	ctx.sideReads = sideReads
+	ctx.spans = &tsDeclSpans{}
 	ctx.importMap, ctx.importFiles, ctx.nsDirs, ctx.nsIndex = buildImportSymbols(kinds, root, block.Content, relFile, aliases, knownFiles, readSrc, exportCache, sideReads)
 	ctx.namedImports, ctx.nsImports = collectImportOrigins(kinds, root, block.Content)
 	ctx.externalNames, ctx.virtualNames = collectImportNameClasses(kinds, root, block.Content, relFile, aliases)
@@ -1338,6 +1339,7 @@ func (e *TSExtractor) extractVueScriptBlock(kinds *tsutil.KindTable, block *vueS
 	result = append(result, decls...)
 	// Script setup executes at component scope, so its top-level calls and values
 	// are real uses even though they are not inside a function declaration.
+	ctx.elements = result
 	result = append(result, e.collectTSFileRefs(kinds, root, ctx, aliases, facts.KindFileRef)...)
 
 	if block.StartLine > 0 {

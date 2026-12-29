@@ -178,6 +178,8 @@ const (
 	RelImplements    = "implements"
 	RelDependsOn     = "depends_on"
 	RelInstantiates  = "instantiates"   // Source constructs an instance of target via a constructor call.
+	RelUsesType      = "uses_type"      // Source names target in a type position.
+	RelUsesValue     = "uses_value"     // Source reads or passes target as a value without calling it.
 	RelInjects       = "injects"        // Source declares target as a DI-injected constructor parameter.
 	RelHasMethod     = "has_method"     // Owner type (struct/interface/class) declares target as a method. Synthesized in NewGraph.
 	RelHandledBy     = "handled_by"     // A route/endpoint is served by target (e.g. a gRPC RPC route → its Go handler method). Added post-extraction.
@@ -889,4 +891,22 @@ type GraphRepoEntry struct {
 	// a repo whose snapshot metadata could not be read. Consumers treat zero as
 	// unknown rather than as an empty corpus.
 	SourceBytes int64 `json:"source_bytes,omitempty"`
+}
+
+// IsReferenceRelation reports whether kind says the source names the target:
+// a call, or a use in a type or value position. Consumers asking "is this
+// symbol used" must accept all of them; consumers asking "what runs what" keep
+// to RelCalls.
+func IsReferenceRelation(kind string) bool {
+	return kind == RelCalls || kind == RelUsesType || kind == RelUsesValue
+}
+
+// HasReference reports whether f references target in any way.
+func (f Fact) HasReference(target string) bool {
+	for _, r := range f.Relations {
+		if r.Target == target && IsReferenceRelation(r.Kind) {
+			return true
+		}
+	}
+	return false
 }

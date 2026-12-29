@@ -36,6 +36,7 @@ type namedExportEntry struct {
 }
 
 type namedExportIndex struct {
+	namespaces  map[string]string // `export * as ns from` name → module file
 	local       map[string]bool
 	named       map[string][][2]string // exported name → (module file, original name)
 	unresolved  map[string]bool        // imported locals whose module origin is not indexed
@@ -239,6 +240,12 @@ func mergeNamedExportIndex(dst, src *namedExportIndex) {
 		dst.unresolved[k] = v
 	}
 	dst.stars = append(dst.stars, src.stars...)
+	for k, v := range src.namespaces {
+		if dst.namespaces == nil {
+			dst.namespaces = map[string]string{}
+		}
+		dst.namespaces[k] = v
+	}
 	if dst.defaultName == "" {
 		dst.defaultName = src.defaultName
 	}
@@ -354,7 +361,13 @@ func buildNamedExportIndex(file string, src []byte, kinds *tsutil.KindTable, roo
 				}
 				continue
 			}
-			if findChildByKind(kinds, child, "namespace_export") != nil {
+			if ns := findChildByKind(kinds, child, "namespace_export"); ns != nil {
+				if ns.NamedChildCount() > 0 {
+					if idx.namespaces == nil {
+						idx.namespaces = map[string]string{}
+					}
+					idx.namespaces[nodeText(ns.NamedChild(0), src)] = mod
+				}
 				continue
 			}
 			idx.stars = append(idx.stars, mod)
@@ -590,6 +603,38 @@ func bindNamedImportFile(indexPath, exportName string, readSrc func(string) []by
 	}
 }
 
+// followNamespaceExport returns the module behind exportName when file passes
+// it on from an `export * as <name> from` declaration.
+func followNamespaceExport(file, exportName string, readSrc func(string) []byte, aliases map[string]tsAlias, knownFiles map[string]bool, cache *namedExportCache, note func(string), seen map[string]bool) (string, bool) {
+	file = filepath.ToSlash(file)
+	key := file + "\x00" + exportName
+	if file == "" || exportName == "" || readSrc == nil || seen[key] {
+		return "", false
+	}
+	seen[key] = true
+	if note != nil {
+		note(file)
+	}
+	idx := cache.index(file, readSrc, aliases, knownFiles)
+	if idx == nil || idx.empty || idx.local[exportName] {
+		return "", false
+	}
+	if mod := idx.namespaces[exportName]; mod != "" {
+		return mod, true
+	}
+	for _, hop := range idx.named[exportName] {
+		if mod, ok := followNamespaceExport(hop[0], hop[1], readSrc, aliases, knownFiles, cache, note, seen); ok {
+			return mod, true
+		}
+	}
+	for _, star := range idx.stars {
+		if mod, ok := followNamespaceExport(star, exportName, readSrc, aliases, knownFiles, cache, note, seen); ok {
+			return mod, true
+		}
+	}
+	return "", false
+}
+
 func declExportedNames(kinds *tsutil.KindTable, decl *sitter.Node, src []byte) []string {
 	var names []string
 	switch kindOf(kinds, decl) {
@@ -667,6 +712,9 @@ func (idx *namedExportIndex) surface() []string {
 	}
 	for _, mod := range idx.stars {
 		out = append(out, "star:"+mod)
+	}
+	for name, mod := range idx.namespaces {
+		out = append(out, "namespace:"+name+"="+mod)
 	}
 	if idx.defaultName != "" {
 		out = append(out, "default:"+idx.defaultName)

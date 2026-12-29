@@ -891,13 +891,13 @@ func (idx *idIndex) resolveRelTypedConstrained(fromRepo, fromKind, relKind, targ
 			return pickModuleIdentity(mods)
 		}
 	}
-	// Calls and instantiations may carry extractor-proven TargetFile. That is
+	// Calls, uses and instantiations may carry extractor-proven TargetFile. That is
 	// evidence for the referenced symbol's file (an imported specifier or a
 	// locally declared name). The source fact's file is not evidence: a
 	// reference can share the same "<dir>.<name>" with a sibling declaration.
 	// If the proven file has no candidate, fail closed instead of falling back
 	// to a same-name symbol in another file.
-	if (relKind == facts.RelCalls || relKind == facts.RelInstantiates) && targetFile != "" {
+	if (facts.IsReferenceRelation(relKind) || relKind == facts.RelInstantiates) && targetFile != "" {
 		var local []facts.Fact
 		for _, f := range cands {
 			if f.Kind == facts.KindSymbol && f.File == targetFile {

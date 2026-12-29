@@ -36,7 +36,7 @@ export class Panel {
 	}
 	var called bool
 	for _, r := range f.Relations {
-		if r.Kind == facts.RelCalls {
+		if facts.IsReferenceRelation(r.Kind) {
 			called = true
 		}
 	}

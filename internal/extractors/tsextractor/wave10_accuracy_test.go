@@ -584,7 +584,7 @@ export default defineNuxtPlugin({ name: 'plain-value' })
 	named, _ := findFact(ff, "runtime.Named")
 	foundFetch := false
 	for _, r := range named.Relations {
-		if r.Kind == facts.RelCalls && strings.Contains(strings.ToLower(r.Target), "fetch") {
+		if facts.IsReferenceRelation(r.Kind) && strings.Contains(strings.ToLower(r.Target), "fetch") {
 			foundFetch = true
 		}
 	}
@@ -859,7 +859,7 @@ export function use() { return codec.n; }
 	// by omitting the assertion — record it when present.
 	ghost := false
 	for _, r := range use.Relations {
-		if r.Kind == facts.RelCalls && strings.HasSuffix(r.Target, ".Named") && r.Target != "packages/web-push/src/utils.codec" {
+		if facts.IsReferenceRelation(r.Kind) && strings.HasSuffix(r.Target, ".Named") && r.Target != "packages/web-push/src/utils.codec" {
 			ghost = true
 		}
 	}

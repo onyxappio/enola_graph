@@ -639,7 +639,7 @@ func TestExtract_CallExtraction_MethodOnReceiver_NoEdge(t *testing.T) {
 		t.Fatal("expected fact for src.run")
 	}
 	for _, r := range run.Relations {
-		if r.Kind == facts.RelCalls {
+		if facts.IsReferenceRelation(r.Kind) {
 			t.Errorf("unexpected RelCalls edge for receiver method call: %v", r)
 		}
 	}
@@ -994,21 +994,14 @@ func TestIsTypeScriptFile(t *testing.T) {
 
 // --- File-scope reference pass (KindFileRef) ---
 
-// fileRefTargets returns the RelCalls targets of the KindFileRef fact emitted for the
-// given source file, or nil if none was emitted.
+// fileRefTargets returns what file references, from its module-level code or
+// from any declaration in it.
 func fileRefTargets(ff []facts.Fact, file string) []string {
-	for _, f := range ff {
-		if f.Kind == facts.KindFileRef && f.File == file {
-			var out []string
-			for _, r := range f.Relations {
-				if r.Kind == facts.RelCalls {
-					out = append(out, r.Target)
-				}
-			}
-			return out
-		}
+	var out []string
+	for _, r := range fileReferences(ff, file).Relations {
+		out = append(out, r.Target)
 	}
-	return nil
+	return out
 }
 
 func hasTarget(targets []string, want string) bool {
