@@ -4767,12 +4767,18 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			}
 		}
 		switch kind {
-		case "function_signature", "method_signature", "abstract_method_signature",
-			"function_type", "constructor_type", "call_signature", "construct_signature":
-			// Its parameters hide outer names in `typeof` within the signature.
+		case "function_signature", "method_signature", "abstract_method_signature":
+			// Its parameters hide outer names in `typeof` within the signature, but
+			// not in the name or in the type parameters' defaults and constraints.
+			typeParams := n.ChildByFieldName("type_parameters")
 			walk(computed)
+			walk(typeParams)
 			frPush(tsFunctionParamNames(kinds, n, src)...)
-			walkAfterName()
+			for i := range n.ChildCount() {
+				if child := n.Child(i); !tsSameNode(child, computed) && !tsSameNode(child, typeParams) {
+					walk(child)
+				}
+			}
 			frPop()
 			return
 		}

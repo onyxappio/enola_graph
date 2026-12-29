@@ -418,19 +418,54 @@ func TestUsesLinks_ComputedNameOutsideParameters(t *testing.T) {
 	}
 }
 
-// Function types and call signatures name their parameters too.
-func TestUsesLinks_FunctionTypeParameters(t *testing.T) {
+// Function types and call signatures have no parameter scope: a parameter
+// named like an import does not take its qualified types or the `typeof` in a
+// generic default or constraint.
+func TestUsesLinks_FunctionTypesKeepOuterNames(t *testing.T) {
 	ff := extractUses(t, map[string]string{
-		"lib/a.ts": "export function fn() {}\nexport type T = 1\n",
-		"app/use.ts": `import { fn, T } from '../lib/a'
-export type F = (fn: T) => typeof fn
-export type N = new (fn: T) => typeof fn
-export interface Call { (fn: T): typeof fn }
-export interface Make { new (fn: T): typeof fn }
+		"lib/lib.ts": "export interface T { a: 1 }\nexport const fn = 42\n",
+		"app/use.ts": `import type * as api from '../lib/lib'
+import { fn } from '../lib/lib'
+export type Handler = (api: api.T) => api.T
+export type Nested = () => (api: api.T) => void
+export type Ctor = new (api: api.T) => api.T
+export interface Call { (api: api.T): api.T }
+export interface Make { new (api: api.T): api.T }
+export type Def = <U = typeof fn>(fn: string) => U
+export type Ext = <U extends typeof fn>(fn: string) => U
+export type NewDef = new <U = typeof fn>(fn: string) => U
+export interface CallDef { <U = typeof fn>(fn: string): U }
+export interface MakeDef { new <U extends typeof fn>(fn: string): U }
 `,
 	}, "app/use.ts")
-	for _, source := range []string{"app.F", "app.N", "app.Call", "app.Make"} {
+	for _, source := range []string{"app.Handler", "app.Nested", "app.Ctor", "app.Call", "app.Make"} {
 		wantLinks(t, ff, source, "uses_type lib.T")
-		wantNoLink(t, ff, source, "lib.fn")
 	}
+	for _, source := range []string{"app.Def", "app.Ext", "app.NewDef", "app.CallDef", "app.MakeDef"} {
+		wantLinks(t, ff, source, "uses_type lib.fn")
+	}
+}
+
+// A signature's type parameters are written outside its parameters.
+func TestUsesLinks_SignatureTypeParameters(t *testing.T) {
+	ff := extractUses(t, map[string]string{
+		"lib/a.ts": "export const fn = 42\n",
+		"app/use.ts": `import { fn } from '../lib/a'
+export declare function sig<U = typeof fn>(fn: string): U
+export function over<U extends typeof fn>(fn: string): U
+export function over(x: any) { return x }
+export class C {
+  method<U = typeof fn>(fn: string): U
+  method(x: any) { return x }
+}
+export abstract class A { abstract go<U extends typeof fn>(fn: string): U }
+export interface I { run<U = typeof fn>(fn: string): U }
+export declare function own(fn: string): typeof fn
+`,
+	}, "app/use.ts")
+	// The ambient signature has no fact of its own: its link stays on the file.
+	for _, source := range []string{"app/use.ts", "app.over", "app.C.method", "app.A", "app.I"} {
+		wantLinks(t, ff, source, "uses_type lib.fn")
+	}
+	wantNoLink(t, ff, "app.own", "lib.fn")
 }
