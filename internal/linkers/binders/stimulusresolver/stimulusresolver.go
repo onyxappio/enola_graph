@@ -77,7 +77,7 @@ func (b *Binder) Bind(_ context.Context, store *facts.Store) error {
 				continue
 			}
 			resolved++
-			if !f.HasRelation(facts.RelCalls, target) {
+			if !f.HasReference(target) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: target})
 				bound++
 			}

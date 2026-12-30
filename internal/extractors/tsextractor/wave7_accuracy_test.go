@@ -43,7 +43,7 @@ export function DataEasy() {
 	for _, w := range want {
 		found := false
 		for _, r := range easy.Relations {
-			if r.Kind == facts.RelCalls && r.Target == w.target {
+			if facts.IsReferenceRelation(r.Kind) && r.Target == w.target {
 				found = true
 				if r.TargetFile != w.file {
 					t.Fatalf("%s target_file=%q want %s rels=%+v", w.target, r.TargetFile, w.file, easy.Relations)
@@ -55,10 +55,10 @@ export function DataEasy() {
 		}
 	}
 	for _, r := range easy.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.Stepper" && r.TargetFile == "src/index.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.Stepper" && r.TargetFile == "src/index.ts" {
 			t.Fatalf("barrel must not be the definition: %+v", easy.Relations)
 		}
-		if r.Kind == facts.RelCalls && (r.Target == "src.plain" || r.Target == "src.onlyNamed") && r.TargetFile == "src/plain.ts" && r.Target == "src.plain" {
+		if facts.IsReferenceRelation(r.Kind) && (r.Target == "src.plain" || r.Target == "src.onlyNamed") && r.TargetFile == "src/plain.ts" && r.Target == "src.plain" {
 			t.Fatalf("non-SFC without default must not invent a default: %+v", easy.Relations)
 		}
 	}
@@ -123,7 +123,7 @@ export function boot() { return useCoreComponentsSettings() }
 	boot, _ := findFact(ff, "src.boot")
 	found := false
 	for _, r := range boot.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.useCoreComponentsSettings" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.useCoreComponentsSettings" {
 			found = true
 			if r.TargetFile != "src/useCoreComponents.ts" {
 				t.Fatalf("target_file=%q", r.TargetFile)
@@ -186,7 +186,7 @@ export function useSrc() { return srcFn() }
 	create, _ := findFact(ff, "src.createEnvironmentProfileFromPulumiConfig")
 	found := false
 	for _, r := range create.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.assertPaymentDemoRuntime" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.assertPaymentDemoRuntime" {
 			found = true
 			if r.TargetFile != "src/paymentDemoRuntime.mjs" {
 				t.Fatalf("implementation shadowed, target_file=%q rels=%+v", r.TargetFile, create.Relations)
@@ -199,7 +199,7 @@ export function useSrc() { return srcFn() }
 	useSrc, _ := findFact(ff, "src.useSrc")
 	ok := false
 	for _, r := range useSrc.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.srcFn" && r.TargetFile == "src/impl.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.srcFn" && r.TargetFile == "src/impl.ts" {
 			ok = true
 		}
 	}

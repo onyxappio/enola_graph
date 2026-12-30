@@ -500,7 +500,7 @@ export function run(pixelmatch: () => void) { pixelmatch() }
 	}, false)
 	cmp := fileRefFact(ff, "tools/compare-screenshots.mjs")
 	for _, r := range cmp.Relations {
-		if r.Kind != facts.RelCalls {
+		if !facts.IsReferenceRelation(r.Kind) {
 			continue
 		}
 		if r.TargetFile == "tools/_t191-cursor1b-etalon-metrics.mjs" {
@@ -587,13 +587,13 @@ func TestExtract_Wave11NuxtVirtualImportsAndConfiguredAlias(t *testing.T) {
 	}
 	unk := fileRefFact(ff, "packages/landings-module/src/runtime/utils/unconfigured.ts")
 	for _, r := range unk.Relations {
-		if r.Kind == facts.RelCalls && strings.Contains(r.TargetFile, "ghost.ts") {
+		if facts.IsReferenceRelation(r.Kind) && strings.Contains(r.TargetFile, "ghost.ts") {
 			t.Fatalf("unconfigured # alias bound sibling: %+v", r)
 		}
 	}
 	cmp := fileRefFact(ff, "tools/compare.mjs")
 	for _, r := range cmp.Relations {
-		if r.Kind == facts.RelCalls && strings.Contains(r.TargetFile, "_t191") {
+		if facts.IsReferenceRelation(r.Kind) && strings.Contains(r.TargetFile, "_t191") {
 			t.Fatalf("external pixelmatch bound sibling: %+v", r)
 		}
 	}
@@ -865,21 +865,21 @@ pixelmatch(1, 2)
 	}
 	esm := fileRefFact(ff, "p/c_esm_consumer.mjs")
 	for _, r := range esm.Relations {
-		if r.Kind == facts.RelCalls && r.TargetFile == "p/b_sibling_private.js" {
+		if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "p/b_sibling_private.js" {
 			t.Fatalf("ESM external bound sibling: %+v", r)
 		}
 	}
 	f, ok := findFact(ff, "p.f")
 	if ok {
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && r.TargetFile == "p/b_sibling_private.js" {
+			if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "p/b_sibling_private.js" {
 				t.Fatalf("ESM function bound sibling: %+v", r)
 			}
 		}
 	}
 	cmp := fileRefFact(ff, "tools/compare-screenshots.mjs")
 	for _, r := range cmp.Relations {
-		if r.Kind == facts.RelCalls && r.TargetFile == "tools/_t191-cursor1b-etalon-metrics.mjs" {
+		if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "tools/_t191-cursor1b-etalon-metrics.mjs" {
 			t.Fatalf("pixelmatch sibling still bound: %+v", r)
 		}
 	}

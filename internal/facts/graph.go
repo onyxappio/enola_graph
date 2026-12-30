@@ -1592,7 +1592,8 @@ func (g *Graph) ArchitecturalFanOut(name string) int {
 // isArchitecturalForwardEdge applies the coupling filter to one outgoing edge, given
 // its relation kind. Callers hold the lock.
 func (g *Graph) isArchitecturalForwardEdge(relID uint16) bool {
-	return g.relName(relID) != RelHasMethod
+	rk := g.relName(relID)
+	return rk != RelHasMethod && rk != RelUsesType && rk != RelUsesValue
 }
 
 // isArchitecturalEdge applies the coupling filter to one incoming edge, given its
@@ -1604,7 +1605,7 @@ func (g *Graph) isArchitecturalEdge(srcID uint32, relID uint16, sourceKind strin
 	// class or a call-graph hotspot. Exclude it from fan-in / centrality (and the
 	// outlier distribution). Traversal, impact_analysis, find_path and orphans read
 	// the unfiltered index and still see it.
-	if rk == RelInstantiates || rk == RelImplementedBy {
+	if rk == RelInstantiates || rk == RelImplementedBy || rk == RelUsesType || rk == RelUsesValue {
 		return false
 	}
 	if idx, ok := g.factIndexForTypedID(srcID, rk, sourceKind); ok && isReferenceOnlyKind(g.facts[idx].Kind) {
@@ -1641,6 +1642,8 @@ var kindForRel = map[string]string{
 	RelDependsOn:                 KindService,
 	RelImports:                   KindModule,
 	RelCalls:                     KindSymbol,
+	RelUsesType:                  KindSymbol,
+	RelUsesValue:                 KindSymbol,
 	RelImplements:                KindSymbol,
 	RelHasMethod:                 KindSymbol,
 	RelInstantiates:              KindSymbol,

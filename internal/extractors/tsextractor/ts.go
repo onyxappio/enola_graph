@@ -1,6 +1,7 @@
 package tsextractor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/enola-labs/enola/internal/extractors/extcoverage"
@@ -600,6 +601,8 @@ type extractCtx struct {
 	readSrc           func(string) []byte // known file bytes for following named re-exports
 	exportCache       *namedExportCache
 	sideReads         map[string]bool
+	spans             *tsDeclSpans // byte ranges of emitted declarations; nil keeps every reference on the file
+	elements          []facts.Fact // declaration facts the reference pass attributes uses to
 }
 
 func (e *TSExtractor) extractFile(src []byte, relFile string, isNextJS, isVue, isNuxt, isSvelteKit, isEmber, isReactNav, isAngular bool, graphqlServer graphqlServerContext, orms ormFlags, aliases map[string]tsAlias, knownFiles map[string]bool, readSrc func(string) []byte, nuxtAutoComponents map[string]string, grpcStubs *grpcStubIndex, exportCache *namedExportCache, onDefaultExport func(string), sideReads, resolutionSpecs map[string]bool) ([]facts.Fact, angularCounts, *angularRouterFile, map[string]*angularTemplate, *angularHTTPFile, clientCounts) {
@@ -756,6 +759,7 @@ func (e *TSExtractor) extractFile(src []byte, relFile string, isNextJS, isVue, i
 		readSrc:     readSrc,
 		exportCache: exportCache,
 		sideReads:   sideReads,
+		spans:       &tsDeclSpans{},
 	}
 	ctx.importMap, ctx.importFiles, ctx.nsDirs, ctx.nsIndex = buildImportSymbols(kinds, root, src, relFile, aliases, knownFiles, readSrc, exportCache, sideReads)
 	ctx.namedImports, ctx.nsImports = collectImportOrigins(kinds, root, src)
@@ -790,6 +794,7 @@ func (e *TSExtractor) extractFile(src []byte, relFile string, isNextJS, isVue, i
 	// like route configs, namespace member access, require()-bound names). Emitted as
 	// a KindFileRef so file-scope references the per-function call walk cannot see do
 	// not leave used code mis-reported as dead.
+	ctx.elements = result
 	result = append(result, e.collectTSFileRefs(kinds, root, ctx, aliases, facts.KindFileRef)...)
 
 	// Detect Next.js routes
@@ -1223,7 +1228,16 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 		}
 		// Named/inline declaration inside the export.
 		if decl := firstDeclChild(kinds, node); decl != nil {
-			return e.extractNode(kinds, decl, ctx, true, fb)
+			result = e.extractNode(kinds, decl, ctx, true, fb)
+			if k := kindOf(kinds, decl); (k == "class_declaration" || k == "abstract_class_declaration") && len(result) > 0 {
+				// `@dec export class X` puts the decorators outside the class node.
+				for i := range node.ChildCount() {
+					if d := node.Child(i); kindOf(kinds, d) == "decorator" {
+						ctx.addSpan(d, result[0])
+					}
+				}
+			}
+			return result
 		}
 		// Anonymous default export of a value: name it after the file.
 		if isDefault {
@@ -1364,6 +1378,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 		if names := classDecoratorNames(kinds, node, src); names != "" {
 			f.Props["decorators"] = names
 		}
+		ctx.addSpan(node, f)
 		result = append(result, f)
 
 		// TypeORM: a class decorated @Entity is a table. The storage fact is a COMPANION
@@ -1481,6 +1496,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 				if kindOf(kinds, member) == "public_field_definition" {
 					endLine = endThroughSemicolon(member, endLine)
 				}
+				ctx.addSpan(member, facts.Fact{Name: classIdentity + "." + mName, Line: int(member.StartPosition().Row) + 1})
 				result = append(result, facts.Fact{
 					Kind:      facts.KindSymbol,
 					Name:      classIdentity + "." + mName,
@@ -1491,7 +1507,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					Relations: mRels,
 				})
 			}
-			result = append(result, constructorParameterPropertyFacts(kinds, classBody, src, dir, symbolName, classIdentity, relFile, isExported, seenMembers)...)
+			result = append(result, constructorParameterPropertyFacts(kinds, classBody, src, ctx, symbolName, classIdentity, isExported, seenMembers)...)
 		}
 
 	case "expression_statement":
@@ -1584,6 +1600,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 					if symbolName == "" {
 						continue
 					}
+					ctx.addSpan(extent, facts.Fact{Name: tsSymbolIdentity(ctx, symbolName), Line: int(node.StartPosition().Row) + 1})
 					result = append(result, facts.Fact{
 						Kind:    facts.KindSymbol,
 						Name:    tsSymbolIdentity(ctx, symbolName),
@@ -1643,6 +1660,7 @@ func (e *TSExtractor) extractNode(kinds *tsutil.KindTable, node *sitter.Node, ct
 				applyTSMetrics(f.Props, vMetrics)
 			}
 			classifySymbol(kinds, &f, symbolName, body, ctx, symbolKind)
+			ctx.addSpan(extent, f)
 			result = append(result, f)
 
 			// Drizzle: `export const orders = pgTable("orders", {...})` is a table. The
@@ -1748,6 +1766,7 @@ func (e *TSExtractor) valueSymbol(kinds *tsutil.KindTable, declNode, body *sitte
 		Relations: rels,
 	}
 	classifySymbol(kinds, &f, name, body, ctx, facts.SymbolVariable)
+	ctx.addSpan(declNode, f)
 	return f
 }
 
@@ -2033,16 +2052,18 @@ func (e *TSExtractor) funcSymbol(kinds *tsutil.KindTable, declNode, body *sitter
 	}
 	applyTSMetrics(f.Props, m)
 	classifySymbol(kinds, &f, name, body, ctx, facts.SymbolFunc)
+	ctx.addSpan(declNode, f)
 	return f
 }
 
 // constructorParameterPropertyFacts emits instance members created by TypeScript
 // constructor parameter properties (`constructor(private readonly max: number)`).
 // A plain parameter with no accessibility or readonly modifier is not a field.
-func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitter.Node, src []byte, dir, className, classIdentity, relFile string, classExported bool, seen map[string]bool) []facts.Fact {
+func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitter.Node, src []byte, ctx *extractCtx, className, classIdentity string, classExported bool, seen map[string]bool) []facts.Fact {
 	if classBody == nil {
 		return nil
 	}
+	dir, relFile := ctx.dir, ctx.relFile
 	var out []facts.Fact
 	for j := range classBody.ChildCount() {
 		member := classBody.Child(j)
@@ -2074,6 +2095,7 @@ func constructorParameterPropertyFacts(kinds *tsutil.KindTable, classBody *sitte
 				continue
 			}
 			seen[name] = true
+			ctx.addSpan(p, facts.Fact{Name: classIdentity + "." + name, Line: int(p.StartPosition().Row) + 1})
 			kind := facts.SymbolVariable
 			if isReadonly {
 				kind = facts.SymbolConstant
@@ -2162,6 +2184,7 @@ func (e *TSExtractor) simpleSymbol(node *sitter.Node, ctx *extractCtx, name, kin
 		},
 		Relations: []facts.Relation{{Kind: facts.RelDeclares, Target: ctx.dir}},
 	}
+	ctx.addSpan(node, f)
 	return f
 }
 
@@ -4115,6 +4138,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	namespaceFiles := make(map[string]string) // `import * as ns` local -> module file
 	var reexports []facts.Relation            // proven source-export targets of `export { x } from './y'`
 	var defaultRefs []facts.Relation          // proven default-export targets of default-imported modules
+	typeReexports := map[int]bool{}           // indexes of reexports written as types only
+	var typeReexportSides []facts.Relation    // types that are declared apart from the re-exported value
+	internalTypes := map[string][2]string{}   // local name -> type target and file, when apart from the value
 
 	note := func(f string) {
 		if ctx.sideReads == nil {
@@ -4141,6 +4167,22 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		if file != "" {
 			internalFiles[local] = file
 		}
+	}
+	// typeTarget resolves the type of an export whose value is declared elsewhere.
+	typeTarget := func(indexPath, exportName string) (target, file string, ok bool) {
+		var hops []string
+		side, ok := followTypeSide(indexPath, exportName, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, func(f string) { hops = append(hops, f) }, map[string]bool{})
+		if !ok {
+			return "", "", false
+		}
+		for _, hop := range hops {
+			note(hop)
+		}
+		if side.own {
+			return factpath.Dir(side.module) + "." + side.name, side.module, true
+		}
+		target, file = bindImportedSymbol(factpath.Dir(side.module), side.module, side.name, "", true, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, note)
+		return target, file, true
 	}
 	// resolveModule resolves an import specifier to its owning module directory and,
 	// when the backing file is known, that file's path (for computing the module's
@@ -4183,6 +4225,9 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				case "identifier": // default import: `import Foo from './x'`
 					local := nodeText(c, src)
 					bind(local, moduleDir, "default", indexPath, "", indexPath != "")
+					if target, file, ok := typeTarget(indexPath, "default"); ok {
+						internalTypes[local] = [2]string{target, file}
+					}
 					// A default import IS a use of the module's default export.
 					if indexPath != "" {
 						target, file := bindImportedSymbol(moduleDir, indexPath, "default", "", indexPath != "", ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, note)
@@ -4226,6 +4271,22 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 							}
 						}
 						bind(local, moduleDir, exportName, indexPath, resolved, indexPath != "")
+						if target, file, ok := typeTarget(indexPath, exportName); ok {
+							internalTypes[local] = [2]string{target, file}
+						}
+						if indexPath != "" {
+							// A side read is recorded only when the chain ends in a
+							// namespace: the direct import already covers the rest.
+							var hops []string
+							collect := func(f string) { hops = append(hops, f) }
+							if mod, ok := followNamespaceExport(indexPath, exportName, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, collect, map[string]bool{}); ok {
+								for _, hop := range hops {
+									note(hop)
+								}
+								namespaces[local] = factpath.Dir(mod)
+								namespaceFiles[local] = mod
+							}
+						}
 					}
 				}
 			}
@@ -4253,6 +4314,19 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 					orig, _, ok := exportSpecifierNames(kinds, spec, src)
 					if !ok {
 						continue
+					}
+					typeOnly := tsExportIsTypeOnly(kinds, child, spec, src)
+					sideTarget, sideFile, apart := typeTarget(indexPath, orig)
+					if apart && typeOnly {
+						typeReexports[len(reexports)] = true
+						reexports = append(reexports, facts.Relation{Kind: facts.RelCalls, Target: sideTarget, TargetFile: sideFile})
+						continue
+					}
+					if apart {
+						typeReexportSides = append(typeReexportSides, facts.Relation{Target: sideTarget, TargetFile: sideFile})
+					}
+					if typeOnly {
+						typeReexports[len(reexports)] = true
 					}
 					// Target the SOURCE export (orig), never the public alias.
 					// `export { default as X }` still uses the module default name.
@@ -4323,16 +4397,30 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 
 	// Pass 2: walk the whole tree collecting references — to the imported/required
 	// bindings above and, in call positions, to same-module declarations.
-	var targets []facts.Relation
-	seen := make(map[string]bool)
-	add := func(t, file string) {
-		if t == "" {
+	var uses []tsUse
+	javaScript := false
+	switch filepath.Ext(ctx.relFile) {
+	case ".js", ".jsx", ".mjs", ".cjs":
+		javaScript = true
+	}
+	add := func(n *sitter.Node, t, file string, k tsUseKind) {
+		if t == "" || n == nil {
 			return
 		}
-		key := t + "\x00" + file
-		if !seen[key] {
-			seen[key] = true
-			targets = append(targets, facts.Relation{Kind: facts.RelCalls, Target: t, TargetFile: file})
+		if javaScript && k == tsUseType {
+			k = tsUseValue // no types to name; an error-recovered tree read it so
+		}
+		uses = append(uses, tsUse{pos: n.StartByte(), target: t, file: file, kind: k})
+	}
+	topElements, memberElements := tsSameFileElements(ctx.elements, ctx)
+	moduleValues, moduleTypes := tsModuleNames(kinds, root, src)
+	sideNote := func(f string) {
+		if ctx.sideReads == nil {
+			return
+		}
+		f = filepath.ToSlash(f)
+		if f != "" && f != filepath.ToSlash(ctx.relFile) {
+			ctx.sideReads[f] = true
 		}
 	}
 	callFile := func(name string) string {
@@ -4431,6 +4519,13 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				return "", "", false, true
 			}
 		}
+		// A declaration of this file is not shadowing: callers go on to it.
+		if typeSpace && moduleTypes[name] || !typeSpace && moduleValues[name] {
+			return "", "", false, false
+		}
+		if side, found := internalTypes[name]; found && typeSpace {
+			return side[0], side[1], true, false
+		}
 		if t, found := internal[name]; found {
 			return t, internalFiles[name], true, false
 		}
@@ -4438,6 +4533,64 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 	}
 	frLookup := func(name string) (target, file string, ok, shadowed bool) {
 		return frLookupNS(name, false)
+	}
+	// frNamespace resolves a name bound to a whole module.
+	frNamespace := func(name string) (dir, file string, ok bool) {
+		nested := frFnNesting > 0
+		for i := len(frNS) - 1; i >= 0; i-- {
+			if d, found := frNS[i][name]; found {
+				return d, frNSF[i][name], true
+			}
+			if nested {
+				if d, found := frPreNS[i][name]; found {
+					return d, frPreNSF[i][name], true
+				}
+			}
+			if frImp[i][name] != "" || (nested && frPreImp[i][name] != "") || frShadows[i][name] {
+				return "", "", false
+			}
+		}
+		if d, found := namespaces[name]; found {
+			return d, namespaceFiles[name], true
+		}
+		return "", "", false
+	}
+	// literalModule locates the module named by a literal import or require.
+	literalModule := func(spec string) (dir, index, resolved string, found, ok bool) {
+		resolved, isExternal := resolveImportPath(spec, fileDir, aliases)
+		if isExternal {
+			return "", "", "", false, false
+		}
+		index, dir, found = resolveModuleFile(resolved, ctx.knownFiles)
+		if !found {
+			dir = factpath.Dir(resolved)
+		}
+		return dir, index, resolved, found, true
+	}
+	// useMember records `<module>.<name>` for a module expression.
+	// typeName says the member is written as a type's name, so a split export
+	// supplies its type. A value expression and `typeof` take the value.
+	useMember := func(at *sitter.Node, moduleDir, moduleFile, name string, k tsUseKind, typeName bool) {
+		target, file := bindNamespaceExport(moduleDir, moduleFile, name, ctx, sideNote)
+		if typeName && ctx.knownFiles[filepath.ToSlash(moduleFile)] {
+			if t, f, ok := typeTarget(moduleFile, name); ok {
+				target, file = t, f
+			}
+		}
+		add(at, target, file, k)
+	}
+	// useName records a use of a bare name declared elsewhere or in this file.
+	useName := func(at *sitter.Node, name string, typeSpace bool, k tsUseKind) {
+		t, file, ok, shadowed := frLookupNS(name, typeSpace)
+		switch {
+		case shadowed:
+		case ok:
+			add(at, t, file, k)
+		default:
+			if target := topElements[name]; target != "" {
+				add(at, target, ctx.relFile, k)
+			}
+		}
 	}
 	frHarvestLiteralImport := func(n *sitter.Node, named, namedF, ns, nsF map[string]string) {
 		if n == nil {
@@ -4530,20 +4683,107 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			}
 		}
 	}
+	hasVar := bytes.Contains(src, []byte("var "))
+	var signatureBodies []*sitter.Node // bodies holding overload signatures
 	var walk func(n *sitter.Node)
-	walk = func(n *sitter.Node) {
-		if n == nil {
-			return
-		}
+	var path []*sitter.Node // the node being visited and its ancestors
+	visit := func(n *sitter.Node) {
+		up := path[:len(path)-1]
 		kind := kindOf(kinds, n)
+		// A computed method name is evaluated outside the parameters.
+		// Only methods can have one, so only they pay for the lookup.
+		var computed *sitter.Node
+		switch kind {
+		case "method_definition", "method_signature", "abstract_method_signature":
+			if name := n.ChildByFieldName("name"); name != nil && kindOf(kinds, name) == "computed_property_name" {
+				computed = name
+			}
+		}
+		walkAfterName := func() {
+			for i := range n.ChildCount() {
+				if child := n.Child(i); !tsSameNode(child, computed) {
+					walk(child)
+				}
+			}
+		}
 		if tsIsFunctionLike(kind) {
+			walk(computed)
 			frFnNesting++
 			frPush(tsFunctionParamNames(kinds, n, src)...)
-			for i := range n.ChildCount() {
-				walk(n.Child(i))
+			top := len(frShadows) - 1
+			if own := n.ChildByFieldName("name"); own != nil && (kind == "function_expression" || kind == "generator_function") &&
+				(len(up) == 0 || kindOf(kinds, up[len(up)-1]) != "export_statement") {
+				frShadows[top][nodeText(own, src)] = true
 			}
+			if hasVar {
+				for _, name := range tsHoistedVarNames(kinds, n, src) {
+					frShadows[top][name] = true
+				}
+			}
+			for _, name := range tsTypeBindings(kinds, n, src) {
+				frTypeShadows[top][name] = true
+			}
+			if spec, pattern, ok := tsThenImport(kinds, n, up, src); ok {
+				if dir, index, resolved, found, ok := literalModule(spec); ok {
+					switch kindOf(kinds, pattern) {
+					case "identifier":
+						frNS[top][nodeText(pattern, src)] = dir
+						frNSF[top][nodeText(pattern, src)] = namespaceFileProvenance(index, resolved, found)
+					case "object_pattern":
+						for _, b := range objectPatternImportBindings(kinds, pattern, src) {
+							target, file := bindImportedSymbol(dir, index, b.export, resolved, found, ctx.readSrc, aliases, ctx.knownFiles, ctx.exportCache, sideNote)
+							if b.local != "" && target != "" {
+								frImp[top][b.local] = target
+								frImpF[top][b.local] = file
+							}
+						}
+					}
+				}
+			}
+			walkAfterName()
 			frPop()
 			frFnNesting--
+			return
+		}
+		if names := tsTypeBindings(kinds, n, src); len(names) > 0 {
+			// The names live for this subtree only. The frame shadows nothing else.
+			frPush()
+			for _, name := range names {
+				frTypeShadows[len(frTypeShadows)-1][name] = true
+			}
+			defer frPop()
+		}
+		if kind == "class" && (len(up) == 0 || kindOf(kinds, up[len(up)-1]) != "export_statement") {
+			if own := n.ChildByFieldName("name"); own != nil {
+				frPush(nodeText(own, src))
+				frTypeShadows[len(frTypeShadows)-1][nodeText(own, src)] = true
+				defer frPop()
+			}
+		}
+		if (kind == "function_signature" || kind == "method_signature") && len(up) > 0 {
+			body := up[len(up)-1]
+			if len(up) > 1 && kindOf(kinds, body) == "export_statement" {
+				body = up[len(up)-2]
+			}
+			switch kindOf(kinds, body) {
+			case "program", "statement_block", "class_body":
+				signatureBodies = append(signatureBodies, body)
+			}
+		}
+		switch kind {
+		case "function_signature", "method_signature", "abstract_method_signature":
+			// Its parameters hide outer names in `typeof` within the signature, but
+			// not in the name or in the type parameters' defaults and constraints.
+			typeParams := n.ChildByFieldName("type_parameters")
+			walk(computed)
+			walk(typeParams)
+			frPush(tsFunctionParamNames(kinds, n, src)...)
+			for i := range n.ChildCount() {
+				if child := n.Child(i); !tsSameNode(child, computed) && !tsSameNode(child, typeParams) {
+					walk(child)
+				}
+			}
+			frPop()
 			return
 		}
 		if kind == "catch_clause" {
@@ -4609,6 +4849,42 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		switch kind {
 		case "import_statement":
 			return // binding sites, not uses
+		case "variable_declarator":
+			// `const { a, b: c } = ns` reads the module's a and b.
+			value, pattern := n.ChildByFieldName("value"), n.ChildByFieldName("name")
+			if value != nil && pattern != nil && kindOf(kinds, value) == "identifier" && kindOf(kinds, pattern) == "object_pattern" {
+				if dir, file, ok := frNamespace(nodeText(value, src)); ok {
+					for _, b := range objectPatternImportBindings(kinds, pattern, src) {
+						useMember(n, dir, file, b.export, tsUseValue, false)
+						if len(uses) > 0 {
+							uses[len(uses)-1].only = b.local
+						}
+					}
+				}
+			}
+		case "export_clause":
+			// `export { a } from './y'` names y's exports, not this file's bindings.
+			if p := n.Parent(); p != nil && p.ChildByFieldName("source") != nil {
+				return
+			}
+		case "nested_type_identifier":
+			// `ns.T`, `Imported.Member`: the leftmost name is what this file binds.
+			module, name := n.ChildByFieldName("module"), n.ChildByFieldName("name")
+			root := module
+			for root != nil && root.NamedChildCount() > 0 {
+				root = root.NamedChild(0)
+			}
+			if root == nil || name == nil {
+				return
+			}
+			if tsSameNode(root, module) {
+				if dir, file, ok := frNamespace(nodeText(module, src)); ok {
+					useMember(n, dir, file, nodeText(name, src), tsUseType, true)
+					return
+				}
+			}
+			useName(n, nodeText(root, src), false, tsUseType)
+			return
 		case "identifier", "type_identifier", "shorthand_property_identifier":
 			// type_identifier covers an imported type/interface used only as an
 			// annotation (`repo: Repo`), which is otherwise never an edge.
@@ -4616,69 +4892,58 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			// identifiers such as an imported callable of the same name.
 			// A shorthand property is a value reference (`{ helper }`), but a
 			// type-only import is not a runtime value and must not be credited there.
-			if kind == "identifier" {
-				if p := n.Parent(); p != nil && kindOf(kinds, p) == "variable_declarator" {
-					if nameNode := p.ChildByFieldName("name"); nameNode != nil && nameNode.StartByte() == n.StartByte() && nameNode.EndByte() == n.EndByte() {
-						return
-					}
-				}
+			if kind != "shorthand_property_identifier" && tsIsBindingName(kinds, n, up) {
+				return
 			}
 			name := nodeText(n, src)
 			if kind == "shorthand_property_identifier" && typeOnlyImportLocals[name] {
 				return
 			}
 			typeSpace := kind == "type_identifier"
-			if t, file, ok, shadowed := frLookupNS(name, typeSpace); shadowed {
-				return
-			} else if ok {
-				add(t, file)
+			if len(up) > 2 && kindOf(kinds, up[len(up)-1]) == "export_specifier" {
+				typeOnly := tsExportIsTypeOnly(kinds, up[len(up)-3], up[len(up)-1], src)
+				if !typeOnly && internal[name] != "" && moduleValues[name] != moduleTypes[name] {
+					// An import and a declaration of one name: both go out.
+					useName(n, name, true, tsUseType)
+					useName(n, name, false, tsUseValue)
+					return
+				}
+				// `export type {T}`, `export {type T}`, or passing on a type import.
+				typeSpace = typeOnly || typeOnlyImportLocals[name]
 			}
+			use := tsUseType
+			if !typeSpace {
+				use = tsValueUseKind(kinds, n, up)
+			}
+			useName(n, name, typeSpace, use)
 			return
 		case "member_expression":
 			obj := n.ChildByFieldName("object")
 			prop := n.ChildByFieldName("property")
+			named := prop != nil && kindOf(kinds, prop) == "property_identifier"
 			if obj != nil && kindOf(kinds, obj) == "identifier" {
 				name := nodeText(obj, src)
-				nested := frFnNesting > 0
-				nsDir, nsFile, nsOK := "", "", false
-				nsHidden := false
-				for i := len(frNS) - 1; i >= 0; i-- {
-					if d, found := frNS[i][name]; found {
-						nsDir, nsFile, nsOK = d, frNSF[i][name], true
-						break
-					}
-					if nested {
-						if d, found := frPreNS[i][name]; found {
-							nsDir, nsFile, nsOK = d, frPreNSF[i][name], true
-							break
-						}
-					}
-					if frImp[i][name] != "" || (nested && frPreImp[i][name] != "") || frShadows[i][name] {
-						nsHidden = true
-						break
-					}
-				}
-				if !nsOK && !nsHidden {
-					if dir, ok := namespaces[name]; ok {
-						nsDir, nsFile, nsOK = dir, namespaceFiles[name], true
-					}
-				}
-				if nsOK && prop != nil && kindOf(kinds, prop) == "property_identifier" {
-					exportName := nodeText(prop, src)
-					target, file := bindNamespaceExport(nsDir, nsFile, exportName, ctx, func(f string) {
-						if ctx.sideReads == nil {
-							return
-						}
-						f = filepath.ToSlash(f)
-						if f != "" && f != filepath.ToSlash(ctx.relFile) {
-							ctx.sideReads[f] = true
-						}
-					})
-					add(target, file)
+				if dir, file, ok := frNamespace(name); ok && named {
+					useMember(n, dir, file, nodeText(prop, src), tsValueUseKind(kinds, n, up), false)
 					return
 				}
-				if t, ok := internal[name]; ok {
-					add(t, internalFiles[name]) // Foo.bar on imported Foo marks Foo used
+				if t, file, ok, shadowed := frLookup(name); ok {
+					add(n, t, file, tsValueUseKind(kinds, obj, path)) // Foo.bar on imported Foo marks Foo used
+				} else if shadowed {
+					// a local value: neither an import nor a declaration of this file
+				} else if owner := topElements[name]; owner != "" && named {
+					if member := memberElements[owner+"."+nodeText(prop, src)]; member != "" {
+						add(n, member, ctx.relFile, tsValueUseKind(kinds, n, up))
+					}
+				}
+			} else if spec, require, ok := tsLiteralModule(kinds, obj, src); ok && named && (!require || frRequireFree()) {
+				// `import('./x').T`, `(await import('./x')).y`, `require('./x').y`
+				if nodeText(prop, src) != "then" {
+					if dir, index, resolved, found, ok := literalModule(spec); ok {
+						// The grammar reads the type `import('x').T` as a member expression.
+						k := tsValueUseKind(kinds, n, up)
+						useMember(n, dir, namespaceFileProvenance(index, resolved, found), nodeText(prop, src), k, k == tsUseType && !tsInTypeQuery(kinds, up))
+					}
 				}
 			}
 			for i := range n.ChildCount() {
@@ -4688,20 +4953,46 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 		case "jsx_opening_element", "jsx_self_closing_element":
 			if nameNode := n.ChildByFieldName("name"); nameNode != nil {
 				tag := ""
-				if kindOf(kinds, nameNode) == "identifier" {
+				switch kindOf(kinds, nameNode) {
+				case "identifier":
 					tag = nodeText(nameNode, src)
+					if tsIsIntrinsicTag(tag) {
+						tag, nameNode = "", nil
+					}
+				case "jsx_namespace_name":
+					nameNode = nil
 				}
-				bound := false
+				bound := nameNode == nil
+				if nameNode != nil && tag == "" {
+					// `<A.B/>` names whatever A is where the tag is written.
+					bound = true
+					root := nameNode
+					for root.NamedChildCount() > 0 {
+						root = root.NamedChild(0)
+					}
+					obj, prop := nameNode.ChildByFieldName("object"), nameNode.ChildByFieldName("property")
+					if dir, file, ok := frNamespace(nodeText(root, src)); ok {
+						if prop != nil && tsSameNode(obj, root) {
+							useMember(n, dir, file, nodeText(prop, src), tsUseCall, false)
+						}
+					} else if t, file, ok, shadowed := frLookup(nodeText(root, src)); ok && !shadowed {
+						add(n, t, file, tsUseCall)
+					}
+				}
 				if tag != "" {
 					if t, file, ok, shadowed := frLookup(tag); shadowed {
 						bound = true
 					} else if ok {
-						add(t, file)
+						add(n, t, file, tsUseCall)
+						bound = true
+					} else if target := topElements[tag]; target != "" {
+						add(n, target, ctx.relFile, tsUseCall)
 						bound = true
 					}
 				}
-				if !bound {
-					add(resolveJSXTag(kinds, nameNode, src, ctx.dir, internal, namespaces), jsxTagFile(kinds, nameNode, src, internalFiles, namespaceFiles, ctx.localNames, ctx.relFile))
+				// A tag bound by a package import names nothing in this repository.
+				if !bound && tag != "" && !externalLocals[tag] {
+					add(n, resolveJSXTag(tag, ctx.dir, internal), jsxTagFile(tag, internalFiles, ctx.localNames, ctx.relFile), tsUseCall)
 				}
 			}
 			for i := range n.ChildCount() {
@@ -4715,11 +5006,11 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				if target, file, ok, shadowed := frLookup(name); shadowed {
 					// A lexical binding that is not an import blocks any outer lookup.
 				} else if ok {
-					add(target, file)
+					add(ctor, target, file, tsUseCall)
 				} else if target := ctx.localTargets[name]; target != "" {
-					add(target, ctx.relFile)
+					add(ctor, target, ctx.relFile, tsUseCall)
 				} else if ctx.localNames[name] {
-					add(ctx.dir+"."+name, ctx.relFile)
+					add(ctor, ctx.dir+"."+name, ctx.relFile, tsUseCall)
 				}
 			}
 		case "call_expression":
@@ -4734,21 +5025,21 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 				if t, file, ok, shadowed := frLookup(name); shadowed {
 					// lexical binding: never fall back to sibling-file symbols
 				} else if ok {
-					add(t, file)
+					add(fn, t, file, tsUseCall)
 				} else if target := ctx.localTargets[name]; target != "" {
-					add(target, ctx.relFile)
+					add(fn, target, ctx.relFile, tsUseCall)
 				} else if ctx.localNames[name] {
-					add(ctx.dir+"."+name, ctx.relFile)
+					add(fn, ctx.dir+"."+name, ctx.relFile, tsUseCall)
 				} else if ctx.virtualNames[name] {
-					add(ctx.dir+"."+name, "")
+					add(fn, ctx.dir+"."+name, "", tsUseCall)
 				} else if ctx.isNuxt && !externalLocals[name] {
 					// Retain an unresolved Nuxt call as an auto-import candidate. The
 					// configured Nuxt oracle later binds only unique exports from visible
 					// composables/utils directories; ordinary module names still do not
 					// fall back to arbitrary same-directory declarations.
-					add(ctx.dir+"."+name, "")
+					add(fn, ctx.dir+"."+name, "", tsUseCall)
 				} else if ctx.scriptMode && !externalLocals[name] {
-					add(resolveLocalOrImport(name, ctx.dir, internal), callFile(name))
+					add(fn, resolveLocalOrImport(name, ctx.dir, internal), callFile(name), tsUseCall)
 				}
 			}
 			if args := n.ChildByFieldName("arguments"); args != nil {
@@ -4758,17 +5049,17 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 						if t, file, ok, shadowed := frLookup(name); shadowed {
 							// lexical binding: never fall back to sibling-file symbols
 						} else if ok {
-							add(t, file)
+							add(a, t, file, tsUseValue)
 						} else if target := ctx.localTargets[name]; target != "" {
-							add(target, ctx.relFile)
+							add(a, target, ctx.relFile, tsUseValue)
 						} else if ctx.localNames[name] {
-							add(ctx.dir+"."+name, ctx.relFile)
+							add(a, ctx.dir+"."+name, ctx.relFile, tsUseValue)
 						} else if ctx.virtualNames[name] {
-							add(ctx.dir+"."+name, "")
+							add(a, ctx.dir+"."+name, "", tsUseValue)
 						} else if ctx.isNuxt && !externalLocals[name] {
-							add(ctx.dir+"."+name, "")
+							add(a, ctx.dir+"."+name, "", tsUseValue)
 						} else if ctx.scriptMode && !externalLocals[name] {
-							add(resolveLocalOrImport(name, ctx.dir, internal), callFile(name))
+							add(a, resolveLocalOrImport(name, ctx.dir, internal), callFile(name), tsUseValue)
 						}
 					}
 				}
@@ -4782,16 +5073,59 @@ func (e *TSExtractor) collectTSFileRefs(kinds *tsutil.KindTable, root *sitter.No
 			walk(n.Child(i))
 		}
 	}
+	walk = func(n *sitter.Node) {
+		if n == nil {
+			return
+		}
+		path = append(path, n)
+		visit(n)
+		path = path[:len(path)-1]
+	}
 	walk(root)
+	tsAddOverloadSpans(kinds, signatureBodies, src, ctx.spans)
 
-	for _, t := range reexports {
-		add(t.Target, t.TargetFile)
+	var module tsUseSet
+	var inElements map[tsUseKey]bool
+	if ctx.spans != nil && kind == facts.KindFileRef {
+		module, inElements = attributeUses(ctx.elements, ctx.spans.all, uses)
+	} else {
+		for _, u := range uses {
+			module.add(tsUseKey{u.target, u.file}, u.kind)
+		}
+	}
+	// Re-exports and default imports name a target without a use site. A
+	// re-export is module-level code; a default import matters only when no
+	// use of it was seen at all.
+	for i, t := range reexports {
+		k := tsUseValue
+		if typeReexports[i] && !javaScript {
+			k = tsUseType
+		}
+		module.add(tsUseKey{t.Target, t.TargetFile}, k)
+	}
+	for _, t := range typeReexportSides {
+		k := tsUseType
+		if javaScript {
+			k = tsUseValue
+		}
+		module.add(tsUseKey{t.Target, t.TargetFile}, k)
 	}
 	for _, t := range defaultRefs {
-		add(t.Target, t.TargetFile)
+		k := tsUseKey{t.Target, t.TargetFile}
+		if !inElements[k] {
+			module.add(k, tsUseValue)
+		}
 	}
-	if len(targets) == 0 {
+	if len(module.order) == 0 {
 		return nil
+	}
+	targets := make([]facts.Relation, 0, len(module.order))
+	for _, k := range module.order {
+		rel := facts.RelCalls
+		if kind == facts.KindFileRef {
+			rel = module.kinds[k].relation()
+		}
+		targets = append(targets, facts.Relation{Kind: rel, Target: k.target, TargetFile: k.file})
 	}
 	return []facts.Fact{{
 		Kind:      kind,
@@ -4978,69 +5312,30 @@ func resolveLocalOrImport(name, dir string, internal map[string]string) string {
 	return dir + "." + name
 }
 
-// resolveJSXTag resolves a JSX element's tag name to a canonical symbol target, or ""
-// when it is a host element (`<div>`) or an unresolvable/external component. A bare
-// PascalCase tag that is not an import is resolved same-module (`<dir>.<Name>`) so a
-// component rendered only by a sibling in the same file is not flagged dead.
-func resolveJSXTag(kinds *tsutil.KindTable, nameNode *sitter.Node, src []byte, dir string, internal, namespaces map[string]string) string {
-	switch kindOf(kinds, nameNode) {
-	case "identifier":
-		name := nodeText(nameNode, src)
-		if t, ok := internal[name]; ok {
-			return t
-		}
-		if isComponentName(name) {
-			return dir + "." + name
-		}
-	case "member_expression", "nested_identifier":
-		// <Foo.Bar/> — resolve via the root object Foo.
-		obj := nameNode.ChildByFieldName("object")
-		if obj == nil && nameNode.ChildCount() > 0 {
-			obj = nameNode.Child(0)
-		}
-		if obj != nil {
-			root := nodeText(obj, src)
-			if d, ok := namespaces[root]; ok {
-				if prop := nameNode.ChildByFieldName("property"); prop != nil {
-					return d + "." + nodeText(prop, src)
-				}
-			}
-			if t, ok := internal[root]; ok {
-				return t
-			}
-		}
+// tsIsIntrinsicTag reports a tag JSX passes on as a string: it names no binding.
+func tsIsIntrinsicTag(tag string) bool {
+	return tag != "" && (tag[0] >= 'a' && tag[0] <= 'z' || strings.Contains(tag, "-"))
+}
+
+// resolveJSXTag resolves a plain component tag nothing in scope binds, or "" when
+// the name could not be a component. Qualified tags are resolved by the caller,
+// which knows what their root is where they are written.
+func resolveJSXTag(name, dir string, internal map[string]string) string {
+	if t, ok := internal[name]; ok {
+		return t
+	}
+	if isComponentName(name) {
+		return dir + "." + name
 	}
 	return ""
 }
 
-func jsxTagFile(kinds *tsutil.KindTable, nameNode *sitter.Node, src []byte, internalFiles, namespaceFiles map[string]string, localNames map[string]bool, relFile string) string {
-	switch kindOf(kinds, nameNode) {
-	case "identifier":
-		name := nodeText(nameNode, src)
-		if f := internalFiles[name]; f != "" {
-			return f
-		}
-		if localNames[name] {
-			return relFile
-		}
-	case "member_expression", "nested_identifier":
-		obj := nameNode.ChildByFieldName("object")
-		if obj == nil && nameNode.ChildCount() > 0 {
-			obj = nameNode.Child(0)
-		}
-		if obj == nil {
-			return ""
-		}
-		root := nodeText(obj, src)
-		if f := namespaceFiles[root]; f != "" {
-			return f
-		}
-		if f := internalFiles[root]; f != "" {
-			return f
-		}
-		if localNames[root] {
-			return relFile
-		}
+func jsxTagFile(name string, internalFiles map[string]string, localNames map[string]bool, relFile string) string {
+	if f := internalFiles[name]; f != "" {
+		return f
+	}
+	if localNames[name] {
+		return relFile
 	}
 	return ""
 }

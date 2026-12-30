@@ -72,7 +72,7 @@ export function Wrap() { return <UI.DetailField /> }
 	group, _ := findFact(ff, "src.DetailsGroup")
 	n := 0
 	for _, r := range group.Relations {
-		if r.Kind == facts.RelCalls && r.Target == "src.DetailField" {
+		if facts.IsReferenceRelation(r.Kind) && r.Target == "src.DetailField" {
 			n++
 			if r.TargetFile != "src/DetailField.tsx" {
 				t.Fatalf("target_file=%q", r.TargetFile)
@@ -123,12 +123,9 @@ export function read() { return CONFETTI_STATIC_PROGRESS }
 `,
 	}, false)
 	found := false
-	for _, f := range ff {
-		if f.Kind != facts.KindFileRef || f.File != "src/TrainProjectedScreen.tsx" {
-			continue
-		}
+	for _, f := range []facts.Fact{fileReferences(ff, "src/TrainProjectedScreen.tsx")} {
 		for _, r := range f.Relations {
-			if r.Kind == facts.RelCalls && strings.Contains(r.Target, "CONFETTI_STATIC_PROGRESS") {
+			if facts.IsReferenceRelation(r.Kind) && strings.Contains(r.Target, "CONFETTI_STATIC_PROGRESS") {
 				found = true
 				if r.TargetFile != "src/confettiPieces.ts" {
 					t.Fatalf("bridge target_file=%q rels=%+v", r.TargetFile, f.Relations)
@@ -141,7 +138,7 @@ export function read() { return CONFETTI_STATIC_PROGRESS }
 	}
 	read, _ := findFact(ff, "src.read")
 	for _, r := range read.Relations {
-		if r.Kind == facts.RelCalls && strings.Contains(r.Target, "CONFETTI_STATIC_PROGRESS") && r.TargetFile == "src/confettiPieces.ts" {
+		if facts.IsReferenceRelation(r.Kind) && strings.Contains(r.Target, "CONFETTI_STATIC_PROGRESS") && r.TargetFile == "src/confettiPieces.ts" {
 			t.Fatalf("local declaration lost to import: %+v", read.Relations)
 		}
 	}
@@ -162,7 +159,7 @@ func TestExtract_JSXBlockRecoveryAndImportExportAlias(t *testing.T) {
 	run, _ := findFact(ff, "src.run")
 	found := false
 	for _, r := range run.Relations {
-		if r.Kind == facts.RelCalls && r.TargetFile == "src/orig.ts" {
+		if facts.IsReferenceRelation(r.Kind) && r.TargetFile == "src/orig.ts" {
 			found = true
 			if r.Target != "src.original" {
 				t.Fatalf("alias bridge target=%s want src.original", r.Target)

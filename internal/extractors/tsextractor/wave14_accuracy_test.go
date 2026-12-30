@@ -24,12 +24,25 @@ func wave14Blob(t *testing.T, name string) string {
 }
 
 func wave14FileRef(ff []facts.Fact, file string) *facts.Fact {
-	for i := range ff {
-		if ff[i].Kind == facts.KindFileRef && ff[i].File == file {
-			return &ff[i]
-		}
+	if f := fileReferences(ff, file); f.Name != "" {
+		return &f
 	}
 	return nil
+}
+
+// wave14HasCallOutside reports a reference to target that could bind outside
+// file. A reference proven to file itself fails closed when file has no such
+// symbol, so it cannot reach a sibling.
+func wave14HasCallOutside(f *facts.Fact, target, file string) bool {
+	if f == nil {
+		return false
+	}
+	for _, rel := range f.Relations {
+		if facts.IsReferenceRelation(rel.Kind) && rel.Target == target && rel.TargetFile != file {
+			return true
+		}
+	}
+	return false
 }
 
 func wave14HasCall(f *facts.Fact, target, file string) bool {
@@ -37,7 +50,7 @@ func wave14HasCall(f *facts.Fact, target, file string) bool {
 		return false
 	}
 	for _, rel := range f.Relations {
-		if rel.Kind == facts.RelCalls && rel.Target == target && (file == "" || rel.TargetFile == file) {
+		if facts.IsReferenceRelation(rel.Kind) && rel.Target == target && (file == "" || rel.TargetFile == file) {
 			return true
 		}
 	}
@@ -164,7 +177,7 @@ export function __dirname() {}`,
 	} {
 		ref := wave14FileRef(ff, tc.file)
 		for _, bad := range tc.bad {
-			if wave14HasCall(ref, bad, "") {
+			if wave14HasCallOutside(ref, bad, tc.file) {
 				t.Errorf("%s gained unimported sibling reference %s: %+v", tc.file, bad, ref.Relations)
 			}
 		}
@@ -236,7 +249,7 @@ useNames()
 	assertNoAmbient := func(result *SessionResult) {
 		t.Helper()
 		ref := wave14FileRef(result.Facts, "src/consumer.ts")
-		if wave14HasCall(ref, "src.ambientName", "") {
+		if wave14HasCallOutside(ref, "src.ambientName", "src/consumer.ts") {
 			t.Fatalf("unbound ambientName resolved to a sibling: %+v", ref.Relations)
 		}
 		use := wave14Symbols(result.Facts, "src/consumer.ts", "useNames")

@@ -75,7 +75,7 @@ export function forInRhs() { for (const token in token) {} }
 	forOf, _ := findFact(ff, "src.forOf")
 	var splitCalls int
 	for _, rel := range forOf.Relations {
-		if rel.Kind == facts.RelCalls && rel.Target == "src.splitTokenList" {
+		if facts.IsReferenceRelation(rel.Kind) && rel.Target == "src.splitTokenList" {
 			splitCalls++
 		}
 	}
@@ -88,18 +88,18 @@ export function forInRhs() { for (const token in token) {} }
 	if got := tsIntProp(t, forOf, "loop_count"); got != 1 {
 		t.Errorf("loop_count = %d, want one loop after visiting the RHS", got)
 	}
-	fileRef, ok := findFact(ff, "src/loop.ts")
-	if !ok || fileRef.Kind != facts.KindFileRef {
+	fileRef := fileReferences(ff, "src/loop.ts")
+	if fileRef.Kind != facts.KindFileRef {
 		t.Fatalf("missing file_ref for src/loop.ts; facts=%v", factNames(ff))
 	}
-	if !hasTargetFileRelation(fileRef, facts.RelCalls, "src.splitTokenList", "src/loop.ts") {
+	if !hasRelationToFile(fileRef, facts.RelCalls, "src.splitTokenList", "src/loop.ts") {
 		t.Errorf("file_ref lost genuine unrelated splitTokenList RHS calls: %+v", fileRef.Relations)
 	}
-	tdzFileRef, ok := findFact(ff, "src/tdz.ts")
-	if !ok || tdzFileRef.Kind != facts.KindFileRef {
+	tdzFileRef := fileReferences(ff, "src/tdz.ts")
+	if tdzFileRef.Kind != facts.KindFileRef {
 		t.Fatalf("missing file_ref for src/tdz.ts; facts=%v", factNames(ff))
 	}
-	if hasRelation(tdzFileRef, facts.RelCalls, "src.token") {
+	if tdzFileRef.HasReference("src.token") {
 		t.Errorf("file_ref resolved same-name for-of/in TDZ references to the imported token: %+v", tdzFileRef.Relations)
 	}
 }
@@ -121,22 +121,16 @@ func TestExtract_Wave12ProductLoopBindingDoesNotCrossBindFileRef(t *testing.T) {
 		sibling: read(sibling),
 	}, false)
 
-	var fileRef *facts.Fact
-	for i := range ff {
-		if ff[i].Kind == facts.KindFileRef && ff[i].File == owner {
-			fileRef = &ff[i]
-			break
-		}
-	}
-	if fileRef == nil {
+	fileRef := fileReferences(ff, owner)
+	if fileRef.Name == "" {
 		t.Fatalf("missing Product file_ref for %s; facts=%v", owner, factNames(ff))
 	}
 	for _, rel := range fileRef.Relations {
-		if rel.Kind == facts.RelCalls && rel.Target == "apps/mobile/scripts.token" {
+		if facts.IsReferenceRelation(rel.Kind) && rel.Target == "apps/mobile/scripts.token" {
 			t.Errorf("loop-local token was cross-bound from the file_ref pass to the private sibling: %+v; all refs: %+v", rel, fileRef.Relations)
 		}
 	}
-	if !hasTargetFileRelation(*fileRef, facts.RelCalls, "apps/mobile/scripts.splitTokenList", owner) {
+	if !hasRelationToFile(fileRef, facts.RelCalls, "apps/mobile/scripts.splitTokenList", owner) {
 		t.Errorf("genuine Product splitTokenList call was lost from file_ref: %+v", fileRef.Relations)
 	}
 }

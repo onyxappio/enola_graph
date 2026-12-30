@@ -62,7 +62,7 @@ export function exercise() { return useDataLayer({} as never) }
 			assertResolved := func(want bool) {
 				t.Helper()
 				for _, edge := range applied.Edges[ownerKey(importer)] {
-					if edge.Kind != facts.RelCalls || edge.TargetName != targetName {
+					if !facts.IsReferenceRelation(edge.Kind) || edge.TargetName != targetName {
 						continue
 					}
 					if want && edge.Resolution != graphstream.ResResolved {

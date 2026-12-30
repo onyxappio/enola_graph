@@ -28,7 +28,7 @@ func TestIndependentGlobalReplayKeepsDefaultOriginSideReads(t *testing.T) {
 		t.Helper()
 		var found bool
 		for _, edge := range cons.Edges[ownerKey(owner)] {
-			if edge.Kind != facts.RelCalls || edge.TargetName != "src.future" {
+			if !facts.IsReferenceRelation(edge.Kind) || edge.TargetName != "src.future" {
 				continue
 			}
 			found = true

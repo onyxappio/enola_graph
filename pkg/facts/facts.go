@@ -93,6 +93,8 @@ const (
 	RelImplements                = internal.RelImplements
 	RelDependsOn                 = internal.RelDependsOn
 	RelInstantiates              = internal.RelInstantiates
+	RelUsesType                  = internal.RelUsesType
+	RelUsesValue                 = internal.RelUsesValue
 	RelInjects                   = internal.RelInjects
 	RelHasMethod                 = internal.RelHasMethod
 	RelHandledBy                 = internal.RelHandledBy

@@ -20,7 +20,7 @@
     "evidence": [
       {
         "file": "src/lib/site-blocks.ts",
-        "detail": "function · isolated · src/lib/site-blocks.ts:10"
+        "detail": "function · unreferenced · src/lib/site-blocks.ts:10"
       },
       {
         "detail": "exported — may be used outside this snapshot; verify before removal"

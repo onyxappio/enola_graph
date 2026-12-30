@@ -431,7 +431,7 @@ func TestPublishedNuxtAutoImportRenameDeltaEqualsCold(t *testing.T) {
 	oracle := applyGraph(t, coldSink)
 	assertAppliedEqualsCold(t, cons, oracle)
 	for _, e := range cons.Edges[ownerKey("app.vue")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "composables.setLandPageMetadata" && e.Resolution == graphstream.ResResolved {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "composables.setLandPageMetadata" && e.Resolution == graphstream.ResResolved {
 			t.Fatalf("stale setLandPageMetadata relation survived rename: %+v", e)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/enola-labs/enola/internal/engine"
+	"github.com/enola-labs/enola/internal/facts"
 	"github.com/enola-labs/enola/internal/graphstream"
 )
 
@@ -101,7 +102,7 @@ func nodeFileByID(c *Consumer, id string) string {
 func resolvedCallTarget(t *testing.T, c *Consumer, owner string) string {
 	t.Helper()
 	for _, e := range c.Edges[owner] {
-		if e.Kind == "calls" && e.Resolution == "resolved" {
+		if facts.IsReferenceRelation(e.Kind) && e.Resolution == "resolved" {
 			return e.TargetID
 		}
 	}

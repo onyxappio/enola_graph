@@ -123,7 +123,7 @@ export default class UserCard extends Component {
 	if card.Line != 4 {
 		t.Errorf("UserCard line = %d, want 4 (line numbers must survive blanking)", card.Line)
 	}
-	if !card.HasRelation(facts.RelCalls, "app/components.Badge") {
+	if !card.HasReference("app/components.Badge") {
 		t.Errorf("UserCard relations = %v, want template-scope calls edge to Badge", card.Relations)
 	}
 	if m := findEmberFact(result, facts.KindSymbol, "app/components.UserCard.label"); m == nil || m.Line != 5 {
@@ -149,7 +149,7 @@ func TestEmberTemplateTag_TemplateOnlyComponent(t *testing.T) {
 	if hello.Props["web_component"] != "component" {
 		t.Errorf("props = %v, want component classification", hello.Props)
 	}
-	if !hello.HasRelation(facts.RelCalls, "app/components.Icon") {
+	if !hello.HasReference("app/components.Icon") {
 		t.Errorf("relations = %v, want calls edge to Icon", hello.Relations)
 	}
 }
@@ -412,14 +412,14 @@ export const Warning = <template>
 	if q.Props["web_component"] != "component" || q.Props["framework"] != EmberFramework {
 		t.Errorf("Question props = %v, want component classification", q.Props)
 	}
-	if !q.HasRelation(facts.RelCalls, "app/components.Icon") {
+	if !q.HasReference("app/components.Icon") {
 		t.Errorf("Question relations = %v, want its own template's Icon edge", q.Relations)
 	}
 	w := findEmberFact(result, facts.KindSymbol, "app/components.Warning")
 	if w == nil {
 		t.Fatal("named template binding Warning missing")
 	}
-	if w.HasRelation(facts.RelCalls, "app/components.Icon") {
+	if w.HasReference("app/components.Icon") {
 		t.Errorf("Warning relations = %v — it must not inherit Question's template refs", w.Relations)
 	}
 	if findEmberFact(result, facts.KindSymbol, "app/components.Prompts") != nil {
@@ -442,7 +442,7 @@ export default <template>
 	if wave == nil {
 		t.Fatal("export default <template> did not produce the file component")
 	}
-	if !wave.HasRelation(facts.RelCalls, "app/components.Icon") {
+	if !wave.HasReference("app/components.Icon") {
 		t.Errorf("relations = %v, want Icon edge", wave.Relations)
 	}
 }

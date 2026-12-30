@@ -75,6 +75,8 @@ const derivedFromSymbols = "symbol-rollup"
 // linker's business.
 var rolledRelations = map[string]bool{
 	facts.RelCalls:        true,
+	facts.RelUsesType:     true,
+	facts.RelUsesValue:    true,
 	facts.RelDependsOn:    true,
 	facts.RelInstantiates: true,
 	facts.RelInjects:      true,

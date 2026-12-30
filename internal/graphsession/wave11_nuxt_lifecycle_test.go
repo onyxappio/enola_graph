@@ -164,7 +164,7 @@ func TestPublishedWave11NuxtRegisterLifecycleV1AndV2(t *testing.T) {
 func assertCallUnresolved(t *testing.T, c *Consumer, ownerFile, targetName string) {
 	t.Helper()
 	for _, e := range c.Edges[ownerKey(ownerFile)] {
-		if e.Kind == facts.RelCalls && e.TargetName == targetName && e.Resolution == graphstream.ResResolved && e.TargetID != "" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == targetName && e.Resolution == graphstream.ResResolved && e.TargetID != "" {
 			t.Fatalf("%s unexpectedly resolved %s", ownerFile, targetName)
 		}
 	}

@@ -1372,7 +1372,7 @@ func TestFrozenSFCSiblingDeleteStaysInBeginAndEqualsCold(t *testing.T) {
 	}
 	var aCalls int
 	for _, e := range cons.Edges[ownerKey("src/A.vue")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "src.onClick" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "src.onClick" {
 			aCalls++
 			if e.Resolution != graphstream.ResResolved || e.TargetID == "" {
 				t.Fatalf("A.vue own onClick resolution=%s target=%q", e.Resolution, e.TargetID)

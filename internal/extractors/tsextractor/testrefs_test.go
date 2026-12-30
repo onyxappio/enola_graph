@@ -28,7 +28,7 @@ func testRefTargets(t *testing.T, ff []facts.Fact, relFile string) map[string]bo
 	}
 	out := map[string]bool{}
 	for _, r := range f.Relations {
-		if r.Kind != facts.RelCalls {
+		if !facts.IsReferenceRelation(r.Kind) {
 			t.Fatalf("relation kind = %q, want only %q", r.Kind, facts.RelCalls)
 		}
 		out[r.Target] = true

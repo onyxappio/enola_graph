@@ -279,7 +279,7 @@ func (b *Binder) Bind(_ context.Context, store *facts.Store) error {
 			if w, ok := work[f.Name]; ok && f.PropBool(templateProp) {
 				if w.ownerSymbol == "" {
 					for _, t := range append(append([]string{}, w.targets...), w.linkTargets...) {
-						if !f.HasRelation(facts.RelCalls, t) {
+						if !f.HasReference(t) {
 							f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 							bound++
 						}
@@ -334,14 +334,14 @@ func (b *Binder) Bind(_ context.Context, store *facts.Store) error {
 		}
 		if comps, ok := templateOwners[f.Name]; ok {
 			for _, t := range comps {
-				if !f.HasRelation(facts.RelCalls, t) {
+				if !f.HasReference(t) {
 					f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 					bound++
 				}
 			}
 		}
 		for _, t := range routeLinks(f) {
-			if !f.HasRelation(facts.RelCalls, t) {
+			if !f.HasReference(t) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 				bound++
 			}
@@ -350,19 +350,19 @@ func (b *Binder) Bind(_ context.Context, store *facts.Store) error {
 			if t := idx.resolveInvocation(f.Repo, name, f.File); t != "" && t != f.Name {
 				invokedAs.record(t, name)
 			}
-			if t := idx.resolveInvocation(f.Repo, name, f.File); t != "" && t != f.Name && !f.HasRelation(facts.RelCalls, t) {
+			if t := idx.resolveInvocation(f.Repo, name, f.File); t != "" && t != f.Name && !f.HasReference(t) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 				bound++
 			}
 		}
 		for _, pair := range propStrings(f.Props[contextualProp]) {
-			if t := idx.resolveContextual(f.Repo, pair, f.File); t != "" && t != f.Name && !f.HasRelation(facts.RelCalls, t) {
+			if t := idx.resolveContextual(f.Repo, pair, f.File); t != "" && t != f.Name && !f.HasReference(t) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 				bound++
 			}
 		}
 		for _, t := range ownerTargets[f.Name] {
-			if t != f.Name && !f.HasRelation(facts.RelCalls, t) {
+			if t != f.Name && !f.HasReference(t) {
 				f.Relations = append(f.Relations, facts.Relation{Kind: facts.RelCalls, Target: t})
 				bound++
 			}

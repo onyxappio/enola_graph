@@ -59,7 +59,7 @@ export class PageComponent {
 		t.Error("the member the loop iterates was not referenced")
 	}
 	for _, r := range f.Relations {
-		if r.Kind == facts.RelCalls && (r.Target == "src/app.PageComponent.item" || r.Target == "src/app.PageComponent.unknownThing") {
+		if facts.IsReferenceRelation(r.Kind) && (r.Target == "src/app.PageComponent.item" || r.Target == "src/app.PageComponent.unknownThing") {
 			t.Errorf("invented an edge for a template local or unknown name: %s", r.Target)
 		}
 	}
@@ -230,7 +230,7 @@ export class PageComponent {
 
 	f := symbolNamed(t, fs, "src/app.PageComponent")
 	for _, r := range f.Relations {
-		if r.Kind == facts.RelCalls {
+		if facts.IsReferenceRelation(r.Kind) {
 			t.Errorf("read a template in a non-Angular repository: %s", r.Target)
 		}
 	}

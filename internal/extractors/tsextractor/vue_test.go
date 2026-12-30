@@ -366,7 +366,7 @@ const title = 'Dashboard'
 		t.Fatalf("expected Dashboard component; got %v", factNames(ff))
 	}
 	for _, target := range []string{"src/components.UserCard", "src/components.save"} {
-		if !dashboard.HasRelation(facts.RelCalls, target) {
+		if !dashboard.HasReference(target) {
 			t.Errorf("Dashboard template lost reference to %s; relations: %+v", target, dashboard.Relations)
 		}
 	}
@@ -384,10 +384,10 @@ import Card from './UserCard.vue'
 	if !ok {
 		t.Fatal("expected Dashboard component")
 	}
-	if !dashboard.HasRelation(facts.RelCalls, "src/components.UserCard") {
+	if !dashboard.HasReference("src/components.UserCard") {
 		t.Errorf("renamed default import did not resolve to its file component: %+v", dashboard.Relations)
 	}
-	if dashboard.HasRelation(facts.RelCalls, "src/components.Card") {
+	if dashboard.HasReference("src/components.Card") {
 		t.Errorf("renamed default import invented a Card declaration: %+v", dashboard.Relations)
 	}
 }
@@ -401,7 +401,7 @@ import { UserCard as Card } from './cards'
 <template><Card /></template>`,
 	}, false)
 	dashboard, ok := findFact(ff, "src/components.Dashboard")
-	if !ok || !dashboard.HasRelation(facts.RelCalls, "src/components.UserCard") {
+	if !ok || !dashboard.HasReference("src/components.UserCard") {
 		t.Fatalf("named import alias did not resolve to exported symbol: %+v", dashboard.Relations)
 	}
 }
@@ -449,10 +449,10 @@ func TestExtract_NestedNuxtPackageEmitsPackageRelativeRoute(t *testing.T) {
 	if plain.Props["framework"] == "nuxt" {
 		t.Fatal("ordinary Vue sibling was attributed as Nuxt")
 	}
-	if !page.HasRelation(facts.RelCalls, "apps/landings/land-localtest1/components/step/index.StepIndexWelcome") {
+	if !page.HasReference("apps/landings/land-localtest1/components/step/index.StepIndexWelcome") {
 		t.Errorf("StepIndexWelcome not bound: %+v", page.Relations)
 	}
-	if !page.HasRelation(facts.RelCalls, "apps/landings/land-localtest1/components/step/index.StepIndexElement") {
+	if !page.HasReference("apps/landings/land-localtest1/components/step/index.StepIndexElement") {
 		t.Errorf("LazyStepIndexElement not bound: %+v", page.Relations)
 	}
 }
@@ -467,10 +467,10 @@ func TestExtract_NuxtLazyAliasDoesNotOverrideRealLazyComponent(t *testing.T) {
 	if !ok {
 		t.Fatal("page missing")
 	}
-	if !page.HasRelation(facts.RelCalls, "app/components.LazyStepIndexElement") {
+	if !page.HasReference("app/components.LazyStepIndexElement") {
 		t.Fatalf("real Lazy* component lost the tag: %+v", page.Relations)
 	}
-	if page.HasRelation(facts.RelCalls, "app/components/step/index.StepIndexElement") {
+	if page.HasReference("app/components/step/index.StepIndexElement") {
 		t.Fatal("Lazy alias overwrote a real Lazy* component")
 	}
 }
@@ -488,7 +488,7 @@ func TestExtract_RootNuxtDoesNotBindNestedPackageComponents(t *testing.T) {
 	if !ok {
 		t.Fatal("root page missing")
 	}
-	if page.HasRelation(facts.RelCalls, "apps/landings/components/step/index.StepIndexElement") {
+	if page.HasReference("apps/landings/components/step/index.StepIndexElement") {
 		t.Fatal("root Nuxt page bound a nested package auto-component")
 	}
 }
@@ -502,7 +502,7 @@ func TestExtract_NuxtLazyMissingComponentDoesNotBind(t *testing.T) {
 		t.Fatal("page missing")
 	}
 	for _, r := range page.Relations {
-		if r.Kind == facts.RelCalls && strings.Contains(r.Target, "StepIndexElement") {
+		if facts.IsReferenceRelation(r.Kind) && strings.Contains(r.Target, "StepIndexElement") {
 			t.Fatalf("Lazy target bound without a component file: %+v", page.Relations)
 		}
 	}
@@ -517,7 +517,7 @@ func TestExtract_NuxtLazyPrefixIsNotAppliedToPlainVue(t *testing.T) {
 	if !ok {
 		t.Fatal("page missing")
 	}
-	if page.HasRelation(facts.RelCalls, "src/components.StepIndexElement") {
+	if page.HasReference("src/components.StepIndexElement") {
 		t.Fatal("Lazy prefix was applied outside Nuxt")
 	}
 }
@@ -531,7 +531,7 @@ func TestExtract_NuxtTemplateResolvesAutoImportedComponent(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected page component; got %v", factNames(ff))
 	}
-	if !page.HasRelation(facts.RelCalls, "app/components.UserCard") {
+	if !page.HasReference("app/components.UserCard") {
 		t.Errorf("Nuxt auto-imported component was not resolved: %+v", page.Relations)
 	}
 }
@@ -547,7 +547,7 @@ func TestExtract_NuxtTemplateSkipsAmbiguousAutoImportedComponent(t *testing.T) {
 		t.Fatal("expected page component")
 	}
 	for _, r := range page.Relations {
-		if r.Kind == facts.RelCalls && strings.HasSuffix(r.Target, ".Card") {
+		if facts.IsReferenceRelation(r.Kind) && strings.HasSuffix(r.Target, ".Card") {
 			t.Errorf("ambiguous Nuxt basename was guessed: %+v", page.Relations)
 		}
 	}
@@ -655,7 +655,7 @@ function scroll() {}
 	if !ok {
 		t.Fatal("expected Card component")
 	}
-	if card.HasRelation(facts.RelCalls, "src.scroll") {
+	if card.HasReference("src.scroll") {
 		t.Errorf("plain text/CSS invented a template call: %+v", card.Relations)
 	}
 }

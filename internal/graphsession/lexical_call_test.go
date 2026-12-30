@@ -129,7 +129,7 @@ func TestPublishedImportAliasSameDirectoryDoesNotBindLocal(t *testing.T) {
 	c := applyGraph(t, sink)
 	assertCallResolvedToFile(t, c, "src/a.ts", "src.round", "src/b.ts")
 	for _, e := range c.Edges[ownerKey("src/a.ts")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "src.round" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "src.round" {
 			n := nodeByID(c, e.FromID)
 			if n.Name == "src.caller" && nodeByID(c, e.TargetID).File == "src/a.ts" {
 				t.Fatalf("caller must not bind a.ts round: %+v", e)
@@ -167,7 +167,7 @@ func TestPublishedNamedReexportWithLocalDoesNotBindCaller(t *testing.T) {
 	c := applyGraph(t, sink)
 	assertCallResolvedToFile(t, c, "src/a.ts", "src.round", "src/b.ts")
 	for _, e := range c.Edges[ownerKey("src/a.ts")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "src.round" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "src.round" {
 			n := nodeByID(c, e.FromID)
 			if n.Name == "src.caller" && nodeByID(c, e.TargetID).File == "src/a.ts" {
 				t.Fatalf("caller must not bind a.ts round: %+v", e)
@@ -190,7 +190,7 @@ func TestPublishedNamedReexportCollisionStaysAmbiguous(t *testing.T) {
 	}
 	c := applyGraph(t, sink)
 	for _, e := range c.Edges[ownerKey("src/a.ts")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "src.round" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "src.round" {
 			from := nodeByID(c, e.FromID)
 			if from.Name == "src.caller" && e.Resolution == graphstream.ResResolved {
 				t.Fatalf("colliding star reexports must stay unresolved/ambiguous: %+v", e)
@@ -414,7 +414,7 @@ func TestPublishedWave8CachedUpgradeFromV296(t *testing.T) {
 	}
 	assertAppliedEqualsCold(t, c, applyGraph(t, coldSink))
 	for _, e := range c.Edges[ownerKey("src/caller.ts")] {
-		if e.Kind != facts.RelCalls || e.Resolution != graphstream.ResResolved {
+		if !facts.IsReferenceRelation(e.Kind) || e.Resolution != graphstream.ResResolved {
 			continue
 		}
 		from := nodeByID(c, e.FromID)
@@ -1913,7 +1913,7 @@ export function dump() { return 1; }
 	}
 	c := applyGraph(t, sink)
 	for _, e := range c.Edges[ownerKey("lib/costModel.ts")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "lib.round" && e.FromID != "" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "lib.round" && e.FromID != "" {
 			from := nodeByID(c, e.FromID)
 			if from.Name == "lib.toMoneyPoint" && e.Resolution == graphstream.ResResolved {
 				t.Fatalf("shadowed round() must not bind the module function: %+v", e)
@@ -1969,7 +1969,7 @@ export function toMoneyPoint(hourlyEur: number) { return round(hourlyEur, 4); }
 	}
 	found := false
 	for _, e := range c.Edges[ownerKey("lib/costModel.ts")] {
-		if e.Kind == facts.RelCalls && e.TargetName == "lib.round" {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == "lib.round" {
 			found = true
 			if e.Resolution == graphstream.ResResolved && e.TargetID != "" {
 				target := nodeByID(c, e.TargetID)
@@ -1987,7 +1987,7 @@ export function toMoneyPoint(hourlyEur: number) { return round(hourlyEur, 4); }
 func assertCallerRoundNotResolvedTo(t *testing.T, c *Consumer, forbidden string) {
 	t.Helper()
 	for _, e := range c.Edges[ownerKey("src/a.ts")] {
-		if e.Kind != facts.RelCalls || e.TargetName != "src.round" {
+		if !facts.IsReferenceRelation(e.Kind) || e.TargetName != "src.round" {
 			continue
 		}
 		from := nodeByID(c, e.FromID)
@@ -2004,7 +2004,7 @@ func assertCallResolvedToFile(t *testing.T, c *Consumer, ownerFile, targetName, 
 	t.Helper()
 	var hits []graphstream.Edge
 	for _, e := range c.Edges[ownerKey(ownerFile)] {
-		if e.Kind == facts.RelCalls && e.TargetName == targetName {
+		if facts.IsReferenceRelation(e.Kind) && e.TargetName == targetName {
 			hits = append(hits, e)
 		}
 	}

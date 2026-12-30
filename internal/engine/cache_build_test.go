@@ -46,8 +46,8 @@ func TestExtractorCache_RejectsAnotherBuildsEntries(t *testing.T) {
 }
 
 func TestFSMCacheVersionInvalidatesV320AndV321Contributions(t *testing.T) {
-	if cacheVersion != "v330" {
-		t.Fatalf("extractor cache version = %q, want v330", cacheVersion)
+	if cacheVersion != "v331" {
+		t.Fatalf("extractor cache version = %q, want v331", cacheVersion)
 	}
 	for _, oldVersion := range []string{"v320", "v321", "v322"} {
 		t.Run(oldVersion, func(t *testing.T) {
